@@ -204,6 +204,97 @@ Describe 'Test-ServerCodePathTrusted' {
 	}
 }
 
+Describe 'Test-ServerCodePathTrusted (shared admin-only check)' {
+	BeforeAll {
+		$Script:Trust = { param($p) Test-ServerCodePathTrusted -Path $p }
+		$Script:Root = Join-Path ([System.IO.Path]::GetTempPath()) ('np-trust2-' + [guid]::NewGuid().ToString('N'))
+		$null = New-Item -ItemType Directory -Path $Script:Root -Force
+	}
+	AfterAll { Remove-Item -LiteralPath $Script:Root -Recurse -Force -ErrorAction SilentlyContinue }
+
+	It 'does not trust an empty or whitespace path' {
+		@(& (Get-Module NamedPipe) $Script:Trust '').Count | Should -BeGreaterThan 0
+		@(& (Get-Module NamedPipe) $Script:Trust '   ').Count | Should -BeGreaterThan 0
+	}
+	It 'does not trust a folder that does not exist, and says so' {
+		$Missing = Join-Path $Script:Root 'no-such-folder'
+		$R = @(& (Get-Module NamedPipe) $Script:Trust $Missing)
+		$R.Count | Should -Be 1
+		$R[0] | Should -Match ': the path does not exist$'
+		$R[0] | Should -Not -Match 'owned by|may write'
+	}
+	It 'does not trust a relative path' {
+		@(& (Get-Module NamedPipe) $Script:Trust '.\relative').Count | Should -BeGreaterThan 0
+	}
+	It 'does not trust a junction, judged by its reparse tag' {
+		$Target = Join-Path $Script:Root 'junction-target'
+		$Link = Join-Path $Script:Root 'junction-link'
+		$null = New-Item -ItemType Directory -Path $Target -Force
+		$null = New-Item -ItemType Junction -Path $Link -Target $Target
+		try
+		{
+			$R = @(& (Get-Module NamedPipe) $Script:Trust $Link)
+			@($R | Where-Object { $_ -match 'is a link' }).Count | Should -BeGreaterThan 0
+		}
+		finally
+		{
+			# Remove the junction itself first so that nothing ever deletes through it into the target.
+			If (Test-Path -LiteralPath $Link) { [System.IO.Directory]::Delete($Link) }
+		}
+		Test-Path -LiteralPath $Target | Should -BeTrue
+	}
+	It 'treats an unreadable ACL as not trusted' {
+		Mock Get-Acl { throw 'access denied (test)' } -ModuleName NamedPipe
+		$R = @(& (Get-Module NamedPipe) $Script:Trust $Script:Root)
+		$R.Count | Should -BeGreaterThan 0
+		($R -join ' ') | Should -Match 'ACL could not be read'
+	}
+	It 'returns nothing when the shared check finds nothing (injected admin-only result)' {
+		Mock Get-MyPathAclFinding { @() } -ModuleName NamedPipe
+		@(& (Get-Module NamedPipe) $Script:Trust 'C:\Program Files\PowerShell\Modules\NamedPipe\0.18').Count | Should -Be 0
+	}
+}
+
+Describe 'Start-PipeServerOrClient reports an untrusted server code path' {
+	BeforeAll {
+		Mock Start-Process { [pscustomobject]@{ Id = 4243 } } -ModuleName NamedPipe
+		Mock Write-Warning { $global:NPTrustWarnings += @([string]$Message) } -ModuleName NamedPipe
+		$Script:Spawn = {
+			param($Parameters)
+			$Script:ServerCodePathWarned = $false
+			$Scp = Set-ObjectParameterSet -Server -Dataset $StrServerClientParams -MyParameters ([pscustomobject]$Parameters)
+			$null = Start-PipeServerOrClient -SerialData (ConvertTo-Serial -Object $Scp)
+		}
+	}
+	BeforeEach { $global:NPTrustWarnings = @() }
+	AfterAll { Remove-Variable -Name NPTrustWarnings -Scope Global -ErrorAction SilentlyContinue }
+
+	It 'stays silent for an admin-only (deployed) location and still starts the server' {
+		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
+		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { } -ModuleName NamedPipe
+		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only|does not exist' }).Count | Should -Be 0
+		Should -Invoke Start-Process -ModuleName NamedPipe -Times 1 -Exactly -Scope It
+	}
+	It 'warns once, and still starts the server, for a real finding' {
+		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
+		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { 'X:\folder: S-1-5-32-545 may write (Modify)' } -ModuleName NamedPipe
+		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only' }).Count | Should -Be 1
+		Should -Invoke Start-Process -ModuleName NamedPipe -Times 1 -Exactly -Scope It
+	}
+	It 'says the folder does not exist, not that it is not admin-only, for a missing path' {
+		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
+		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { 'X:\gone: the path does not exist' } -ModuleName NamedPipe
+		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'does not exist' }).Count | Should -Be 1
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only' }).Count | Should -Be 0
+	}
+}
+
 Describe 'Server log folder redirection' {
 	It 'writes nothing through a junction in place of the log folder' {
 		$Root = Join-Path ([System.IO.Path]::GetTempPath()) ('np-log-' + [guid]::NewGuid().ToString('N'))

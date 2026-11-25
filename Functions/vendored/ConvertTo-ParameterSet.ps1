@@ -1,4 +1,4 @@
-﻿# VENDORED from CommonScripts\0.2\Functions\ConvertTo-ParameterSet.ps1 by Sync-SharedUtilities [SHA256 3DAB811B25C383080FCD9DBCC87C0D7D12F26A64664496651C437FA5790A8382] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
+﻿# VENDORED from CommonScripts\0.2\Functions\ConvertTo-ParameterSet.ps1 by Sync-SharedUtilities [SHA256 84CC44E8294D9D00FC9DB66BF8FE1B0904537D4CE7D89FF573D9A1F2277CB4F2] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
 Function ConvertTo-ParameterSet
 {
 	<#
@@ -57,7 +57,7 @@ Function ConvertTo-ParameterSet
 	# ToString() of a Guid/DateTime/object could carry code.
 	$Private:ScalarText = {
 		param($v)
-		$Private:numeric = $v -is [ValueType] -and $v -isnot [Char] -and $v -isnot [Enum] -and $v -isnot [DateTime] -and $v -isnot [Guid] -and $v -isnot [TimeSpan] -and $v -isnot [Boolean]
+		$Private:numeric = $v -is [Byte] -or $v -is [SByte] -or $v -is [Int16] -or $v -is [UInt16] -or $v -is [Int32] -or $v -is [UInt32] -or $v -is [Int64] -or $v -is [UInt64] -or $v -is [Single] -or $v -is [Double] -or $v -is [Decimal] -or $v -is [System.Numerics.BigInteger]   # only known numeric types are bare; DateTimeOffset, Char, enums etc. are quoted
 		if ($Private:numeric) { return ([IFormattable]$v).ToString($null, [Globalization.CultureInfo]::InvariantCulture) }
 		return (Format-EscapedLiteral -Value ([String]$v) -Quote)
 	}
@@ -95,7 +95,9 @@ Function ConvertTo-ParameterSet
 					{$Private:y[$Private:x] = "''"}
 					Else
 					{
-						If ($Private:y[$Private:x] -is [array])
+						If ($Private:y[$Private:x] -is [array] -and $Private:y[$Private:x].Count -eq 0)
+						{$Private:y[$Private:x] = '@()'}
+						ElseIf ($Private:y[$Private:x] -is [array])
 						{
 							$Private:escaped = @()
 							foreach ($item in $Private:y[$Private:x])

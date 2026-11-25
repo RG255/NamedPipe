@@ -19,6 +19,14 @@
 		are identifiable as having come from the isolated health-pipe runspace rather than the module's
 		normal call sites.
 
+		When the persisted write is DENIED (an ordinary process appending to a file an elevated process
+		created), the record is saved to this process's catch-audit spill file instead, through
+		Write-MyCatchAuditSpill (Origin is omitted there: the spill importer accepts only the base
+		fields). The listener runspace dot-sources the spill helpers beside this file. The spill file is shared by
+			the listener and main runspaces, so its size and line count are checked before each append (1,000,000 bytes / 1000 lines, the
+			spill importer's limits); a record beyond them is dropped and counted. A warning is
+		written once per runspace, and only when the spill write also fails.
+
 		Must never throw - it runs inside a background listener loop that has to keep looping regardless
 		of what happens here, same contract as Write-MyCatchAudit itself.
 
@@ -79,7 +87,7 @@
 
 		Try
 		{
-			$Private:_jsonLine = [PSCustomObject]@{
+			$Private:_record = [Ordered]@{
 				Id             = $Private:_id
 				Timestamp      = $Private:_timestamp.ToUniversalTime().ToString('o')
 				Source         = $Source
@@ -93,15 +101,56 @@
 				MachineName    = [System.Environment]::MachineName
 				IsTeardown     = [Bool]$Teardown
 				Origin         = 'HealthPipeListener'
-			} | ConvertTo-Json -Compress -Depth 3
+			}
+			$Private:_jsonLine = [PSCustomObject]$Private:_record | ConvertTo-Json -Compress -Depth 3
 			Add-Content -LiteralPath $PersistPath -Value $Private:_jsonLine -Encoding utf8 -ErrorAction Stop
 		}
-		# SILENT-OK: a full disk, a locked-down ProgramData, or any other write failure must never turn
-		# a health-pipe catch into a thrown exception inside a background listener loop. Unlike
-		# Write-MyCatchAudit, there is no recursive-call-itself fallback available here (this function
-		# has no in-memory capture to fall back to reporting through) - a persist failure is simply lost,
-		# same as the pre-2026-09-11 behavior for this exact site.
-		Catch { $null = $_ }
+		Catch
+		{
+			# A denied write (the persisted file belongs to an elevated writer) goes to this process's spill file,
+			# exactly as Write-MyCatchAudit does; any other failure (full disk, missing folder) is simply lost.
+			# The spill importer accepts only the twelve base fields, so Origin is left out of the spill copy.
+			# Warns once, and only when the spill itself fails.
+			If ($_.Exception -is [System.UnauthorizedAccessException] -and $Private:_record)
+			{
+				$Private:_spilled = $false
+				If (Get-Command -Name Write-MyCatchAuditSpill -CommandType Function -ErrorAction SilentlyContinue)
+				{
+					$Private:_record.Remove('Origin')
+					$Private:_spillLine = [PSCustomObject]$Private:_record | ConvertTo-Json -Compress -Depth 3
+
+					# The spill writer's caps are counted per runspace, but this process has one spill file shared by the
+					# listener runspace and the main runspace; check the file itself so it never passes the importer's limits
+					# (1000 lines / 1,000,000 bytes). A record refused here is counted as dropped, with no warning.
+					$Private:_withinCap = $true
+					$Private:_spillFile = Get-MyCatchAuditSpillPath -File -NoCreate
+					If (Test-Path -LiteralPath $Private:_spillFile -PathType Leaf)
+					{
+						$Private:_newBytes = [System.Text.Encoding]::UTF8.GetByteCount([String]$Private:_spillLine) + 2
+						If (([System.IO.FileInfo]::new($Private:_spillFile)).Length + $Private:_newBytes -gt 1000000)
+						{ $Private:_withinCap = $false }
+						Else
+						{
+							$Private:_lineCount = 0
+							ForEach ($Private:_l in [System.IO.File]::ReadLines($Private:_spillFile)) { $Private:_lineCount++ }
+							If ($Private:_lineCount -ge 1000) { $Private:_withinCap = $false }
+						}
+					}
+					If ($Private:_withinCap)
+					{ $Private:_spilled = [Bool](Write-MyCatchAuditSpill -JsonLine ([String]$Private:_spillLine)) }
+					Else
+					{
+						Set-Variable -Name MyCatchAuditSpillDropped -Scope Global -Value (1 + [Int](Get-Variable -Name MyCatchAuditSpillDropped -Scope Global -ValueOnly -ErrorAction SilentlyContinue))
+						$Private:_spilled = $true
+					}
+				}
+				If (-not $Private:_spilled -and -not $Script:HealthPipeSpillWarned)
+				{
+					$Script:HealthPipeSpillWarned = $true
+					Write-Warning -Message 'Write-HealthPipeCatchRecord: the persisted catch-audit file is not writable and the spill file could not be written either; health-pipe catch records are being lost.'
+				}
+			}
+		}
 
 		# Live-echo tier, matching Write-MyCatchAudit exactly. $env: variables are OS-process-level, not
 		# runspace-scoped (unlike $Global:/$Script:), so this correctly reads the same toggle

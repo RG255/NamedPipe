@@ -1383,9 +1383,18 @@ These are exported and available to consumers:
 | `Clear-MyFunctionTraceLog` / `Clear-MyFunctionTraceArchive` | Archive the function-trace log and start a fresh one / prune old archives |
 | `Protect-MyFunctionTraceFolder` | Lock down the function-trace log folder; `-Check` reports whether it is locked down |
 | `Enable-MyCatchAudit` / `Disable-MyCatchAudit` | Turn the live console echo of caught errors on / off (capture is always on) |
-| `Get-MyCatchAuditLog` / `Show-MyCatchAuditSummary` | Read / summarise caught errors, for this process or the persisted log; an elevated run first imports spilled entries (Origin=Spill), and a non-elevated `Show-MyCatchAuditSummary` reports them as 'pending import' |
+| `Get-MyCatchAuditLog` / `Show-MyCatchAuditSummary` | Read / summarise caught errors, for this process or the persisted log; an elevated run first imports spilled entries (Origin=Spill), and a non-elevated `Show-MyCatchAuditSummary` reports them as 'pending import'; a non-elevated server's health-pipe catch records are spilled the same way. Add `-ImportSpill` to either one, from a non-elevated interactive console, to be asked once (`[y/N]`, default No) whether to import the pending spilled entries now through an elevated step; nothing prompts or elevates without that switch. The offer refuses when the module is not installed in an admin-only location (the Program Files copy), and in a non-interactive run it prints one line and does nothing |
 | `Invoke-MyCatchAuditTriage` | Interactively review the persisted catch-audit log (elevated, it first imports spilled entries) and remove only the entries you resolve |
 | `Clear-MyCatchAuditLog` / `Clear-MyCatchAuditArchive` | Archive the persisted catch-audit log and start a fresh one / prune old archives |
+
+### Server code paths: "not trusted" rule
+
+When a session starts an elevated server (`AdminRequired`), the elevated process loads NamedPipe and your module from disk. If a standard user could change those files, they could get their code run elevated. So before the spawn NamedPipe checks the NamedPipe folder and the folder of your module (the `ModuleToLoad.Path`), once per process:
+
+- A folder is **trusted** only when it, its immediate subfolders and every folder above it are owned by SYSTEM, Administrators or TrustedInstaller, are not links (junction or symbolic link, judged by reparse tag), and give no other account a write, delete, change-permissions or take-ownership right.
+- A folder that is **missing, relative, empty, a link, or whose permissions cannot be read is NOT trusted.**
+- The deployed copies under the AllUsers Program Files module paths are admin-only and stay silent.
+- For a folder that is not trusted the session still starts, and one warning per process names the number of findings and the first one ("... will load code from a location that is not admin-only ..."). A folder that does not exist gets its own warning ("... a folder that does not exist ...") instead, because that is not a permissions problem. Deploy the modules to Program Files for elevated use.
 
 ### Internal Functions (Not Exported)
 These are used internally by the module and are not available to consumers:

@@ -89,6 +89,33 @@ Describe 'Set-ObjectParameterSet options come only from -MyOptions' {
 		@($Calls).Count | Should -BeGreaterThan 1
 		foreach ($C in $Calls) { $C.Text | Should -Match '-MyOptions\b' -Because "$($C.File): $($C.Text)" }
 	}
+	It 'uses -AccessList, and ignores an AccessList variable in the caller scope' {
+		$Entry = 'BUILTIN\Users:Allow:ReadWrite'
+		$Default = InModuleScope NamedPipe { (Set-ObjectParameterSet -Server -Dataset $StrServerClientParams -MyParameters ([pscustomobject]@{})).AccessIdentifier }
+		$Expected = InModuleScope NamedPipe -Parameters @{ Entry = $Entry } { param($Entry) $Entry | Test-AccessIdentifier }
+		$Expected | Should -Not -Be $Default
+		$Explicit = InModuleScope NamedPipe -Parameters @{ Entry = $Entry } { param($Entry) (Set-ObjectParameterSet -Server -Dataset $StrServerClientParams -MyParameters ([pscustomobject]@{}) -AccessList $Entry).AccessIdentifier }
+		$Explicit | Should -Be $Expected
+		$global:AccessList = $Entry
+		try { $Ignored = InModuleScope NamedPipe { (Set-ObjectParameterSet -Server -Dataset $StrServerClientParams -MyParameters ([pscustomobject]@{})).AccessIdentifier } }
+		finally { Remove-Variable -Name AccessList -Scope Global -ErrorAction SilentlyContinue }
+		$Ignored | Should -Be $Default
+	}
+	It 'uses -DataObject, and ignores a DataObject variable in the caller scope' {
+		$Source = [pscustomobject]@{ ClientPID = 4242; ClientUser = 'alice'; ServerPID = 777; ServerUser = 'bob' }
+		$D = Set-ObjectParameterSet -Dataset DataObject -DataObject $Source
+		$D.ClientPID | Should -Be 4242
+		$D.ClientUser | Should -Be 'alice'
+		$D.ServerPID | Should -Be 777
+		$D.ServerUser | Should -Be 'bob'
+		$global:DataObject = $Source
+		try { $N = Set-ObjectParameterSet -Dataset DataObject }
+		finally { Remove-Variable -Name DataObject -Scope Global -ErrorAction SilentlyContinue }
+		$N.ClientPID | Should -BeNullOrEmpty
+		$N.ClientUser | Should -BeNullOrEmpty
+		$N.ServerPID | Should -BeNullOrEmpty
+		$N.ServerUser | Should -BeNullOrEmpty
+	}
 	It 'does not look up a variable named MyOptions anywhere in the function' {
 		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Functions\Set-ObjectParameterSet.ps1'), [ref]$null, [ref]$null)
 		$Hits = $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Get-Variable', 'Get-Item', 'Invoke-Expression' }, $true)

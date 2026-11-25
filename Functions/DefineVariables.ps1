@@ -197,6 +197,16 @@ $script:FunctionExportTable = @{
 	# stays internal, same treatment as Write-MyCatchAudit above; the two Clear-*Archive functions
 	# themselves are meant to be typed at the console, so they default to exported by NOT being listed.
 	'Invoke-FileManagement'      = $false
+	# Spill-import offer (Get-MyCatchAuditLog -ImportSpill) and the shared admin-only path check: vendored, internal-only.
+	'Request-MyCatchAuditSpillImport' = $false
+	'Test-MyCatchAuditInteractive'    = $false
+	'Invoke-MyElevatedScript'         = $false
+	'Get-MyTrustedSid'                = $false
+	'Expand-MyFileRight'              = $false
+	'Get-MyAclPolicy'                 = $false
+	'Get-MyAclFinding'                = $false
+	'Get-MyPathAclFinding'            = $false
+	'Test-MyAdminOnlyPath'            = $false
 }
 
 $script:DefaultModuleToLoad = @{

@@ -394,8 +394,6 @@ try
 			$MyFunctions = (@(Get-ChildItem -Path $MyPath -ErrorAction stop) + @(Get-ChildItem -Path $MyVendoredPath -ErrorAction SilentlyContinue) | Where-Object {$_.Name -inotmatch $Exclude -and $_.Name -notin $VarDefFiles} )
 			ForEach ($Item in $MyFunctions)
 			{
-				$Base = $Item.Basename
-				#$base | Write-Host
 				If ($FWInfoOn)
 				{
 					$Msg = 'Exporting W-Function:[{0}]' -f $Item.FullName
@@ -438,7 +436,6 @@ try
 			$MyFunctions = (Get-ChildItem -Path $MyPath -ErrorAction stop | Where-Object {$_.Name -inotmatch $Exclude -and $_.Name -notin $VarDefFiles} )
 			ForEach ($Item in $MyFunctions)
 			{
-				$Base = $Item.Basename
 				If ($FLInfoOn)
 				{
 					$Msg = 'Exporting L-Function:[{0}]' -f $Item.FullName
@@ -479,7 +476,6 @@ try
 			$MyFunctions = (Get-ChildItem -Path $MyPath -ErrorAction stop | Where-Object {$_.Name -inotmatch $Exclude -and $_.Name -notin $VarDefFiles} )
 			ForEach ($Item in $MyFunctions)
 			{
-				$Base = $Item.Basename
 				If ($FMInfoOn)
 				{
 					$Msg = 'Exporting M-Function:[{0}]' -f $Item.FullName
@@ -512,7 +508,8 @@ try
 	}
 	# Return information about who initiated the load of this module
 	$MyInitialCallStack = Get-PSCallStack
-	$MyInitialCallingScript = $MyInitialCallStack.InvocationInfo.MyCommand[1].ScriptBlock
+	# Published script-scope variable (see DefineVariables.ps1); set by name because nothing in the module reads it directly.
+	Set-Variable -Name MyInitialCallingScript -Scope Script -Value $MyInitialCallStack.InvocationInfo.MyCommand[1].ScriptBlock
 }
 Catch
 {

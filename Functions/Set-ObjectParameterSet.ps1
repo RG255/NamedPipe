@@ -26,6 +26,18 @@
 			unset when the ServerClientParams dataset is built. It must be passed explicitly: a variable named MyOptions in the
 			caller's scope is ignored.
 
+			.PARAMETER AccessList
+			-AccessList
+
+			Optional. Access identifiers used by the ServerClientParams server dataset when -MyParameters carries no AccessIdentifier.
+			It must be passed explicitly: a variable named AccessList in the caller's scope is ignored.
+
+			.PARAMETER DataObject
+			-DataObject
+
+			Optional. An existing DataObject whose ClientPID, ClientUser, ServerPID and ServerUser carry into the new DataObject dataset.
+			It must be passed explicitly: a variable named DataObject in the caller's scope is ignored.
+
 			.EXAMPLE
 			Set-ObjectParameterSet -MyParameters Value -Dataset Value
 			Sets up the requested dataset
@@ -61,11 +73,21 @@
 		[Parameter(ParameterSetName = 'Client')]
 		[Parameter(ParameterSetName = 'Either')]
 		[AllowNull()]
-		[Object]$MyOptions = $Null
+		[Object]$MyOptions = $Null,
+		[Parameter(ParameterSetName = 'Server')]
+		[Parameter(ParameterSetName = 'Client')]
+		[Parameter(ParameterSetName = 'Either')]
+		[AllowNull()]
+		[Object]$AccessList = $Null,
+		[Parameter(ParameterSetName = 'Server')]
+		[Parameter(ParameterSetName = 'Client')]
+		[Parameter(ParameterSetName = 'Either')]
+		[AllowNull()]
+		[Object]$DataObject = $Null
 	)
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
-	# $MyOptions is only ever the -MyOptions parameter: a variable of that name in the caller's scope is never read.
+	# $MyOptions, $AccessList and $DataObject are only ever the parameters of those names: a variable of that name in the caller's scope is never read.
 
 	# 2026-09-15: wrapped in Try/Catch - this function had NO error handling anywhere despite being
 	# called by nearly everything (Start-PipeSession, Start-PipeServerOrClient, Send-ProgressInfo,

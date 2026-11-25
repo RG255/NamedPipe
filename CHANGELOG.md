@@ -46,6 +46,28 @@ Theme: tighter session set-up - who a pipe client or server will talk to is now 
 - The session nonce and the `Test-PipeSession` challenge come from the operating system's cryptographic generator (same 32-hex shape).
 - Consumers pin `RequiredVersion 0.18` once they move; 0.17 stays available until nothing pins it.
 
+### Amended 2026-11-22
+
+- **Health-pipe catch records are no longer lost by a non-elevated server.** `Write-HealthPipeCatchRecord` used to drop a record when the
+  persisted catch-audit file could not be written (access denied). It now saves that one record to the process's catch-audit spill file
+  (`<ProgramData>\CatchAudit\Spill`), the same file and format `Write-MyCatchAudit` uses, and an elevated reader imports it (Origin=Spill; the
+  health-pipe `Origin` field is not part of the spill format). Silent while the spill works; one warning per process only if the spill write
+  also fails. Other write failures (full disk, missing folder) are still dropped as before.
+- Tests: `Tests\HealthPipeSpill.Tests.ps1` (6).
+
+### Amended 2026-11-24
+
+- Amended 2026-11-24: catch-audit set is safe under strict mode (the vendored catch-audit functions no longer throw on a global variable that was never set, so a module running under `Set-StrictMode -Version Latest` records and reads back entries; behaviour with strict mode off is unchanged).
+
+- **Shared utilities refreshed** from the vendoring master (the catch-audit spill importer and ACL helper, the catch-audit pending notice, `ConvertTo-ParameterSet`, `Invoke-FileManagement`, `Write-MyCatchAudit`).
+- **`Set-ObjectParameterSet` reads no caller-scope variables.** New optional parameters `-AccessList` (access identifiers for the server `ServerClientParams` dataset, used when `-MyParameters` has no `AccessIdentifier`) and `-DataObject` (an existing DataObject whose client/server PID and user carry into the new `DataObject` dataset), alongside `-MyOptions`. A variable of the same name in the caller's scope is ignored. `Send-ProgressInfo` builds its progress object without them, so those four fields are empty on a progress message.
+- **The health-pipe spill file cannot outgrow the importer's limits.** The spill writer counts lines and bytes per runspace, but the listener and main runspaces share one spill file per process. `Write-HealthPipeCatchRecord` now checks the file's size and line count first and drops (and counts) a record that would pass 1,000,000 bytes or 1000 lines.
+- **Module loader:** removed the unused `$Base` variables from the OS loading loops; `MyInitialCallingScript` is set with `Set-Variable` (it is a published variable nothing in the module reads directly), so the script analyser is clean for the `.psm1`.
+- Tests: `Tests\LogFolderAndOptions.Tests.ps1` (+2), `Tests\HealthPipeSpill.Tests.ps1` (+3).
+- **Final shared-utility refresh.** The catch-audit spill-import offer is now carried: `Get-MyCatchAuditLog -ImportSpill` and `Show-MyCatchAuditSummary -ImportSpill` ask once, from a non-elevated interactive console, whether to import pending spilled entries through an elevated step (refused unless the module is in an admin-only location). `Get-MyCatchAuditLog -Persisted` also lists the spill entries the account can read, marked `ImportState = 'pending import'`. A denied persisted catch-audit write that was spilled is now silent (one warning per process only if the spill itself fails). New vendored internal helpers: `Request-MyCatchAuditSpillImport`, `Test-MyCatchAuditInteractive`, `Invoke-MyElevatedScript` and the shared admin-only path check (`Test-MyAdminOnlyPath`, `Get-MyPathAclFinding`, `Get-MyAclFinding`, `Get-MyAclPolicy`, `Get-MyTrustedSid`, `Expand-MyFileRight`). All nine have explicit `$false` entries in the export table; the exported function set is unchanged.
+- **`Test-ServerCodePathTrusted` uses the shared admin-only path check** (same output: one text line per problem, empty = trusted). A missing, empty or relative path is now NOT trusted (it used to return nothing, i.e. trusted); a junction or symbolic link anywhere on the path is a finding (judged by reparse tag; it used to be unchecked); an unreadable ACL is a finding. `Start-PipeServerOrClient` warns about a folder that does not exist with its own wording instead of "not admin-only". Behaviour for a deployed (admin-only) copy is unchanged: silent, and the server starts. A folder that is not trusted still produces one warning per process and the server still starts.
+- Tests: `Tests\SpillImportWiring.Tests.ps1` (10), `Tests\Hardening.Tests.ps1` (+9).
+
 ## Version 0.17 - 2026-11-04 (supersedes 0.16)
 
 - 2026-11-08: Fixed (shared utilities): request parameter values are now always quoted and escaped when the server rebuilds the command (previously some unusual text could escape the quoting). Only a real boolean or `[switch]` becomes `$True`/`$False`; the STRINGS `'true'`/`'false'` now arrive as text, not as booleans. Also: errors from string-compiled code (such as pipe-server scriptblocks) are no longer dropped from the catch-audit log; the audit triage no longer deletes entries that arrive while it prompts; `Assert-File`/`Assert-Folder` fixes for bare names and wildcard characters.

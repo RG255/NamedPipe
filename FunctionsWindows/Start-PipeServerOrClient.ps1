@@ -213,6 +213,14 @@ Function Start-PipeServerOrClient
 				$Private:Untrusted = @(Test-ServerCodePathTrusted -Path $Private:npModule.ModuleBase)
 				$Private:ConsumerPath = $ServerClientParams.ModuleToLoad.Path
 				If ($Private:ConsumerPath) { $Private:Untrusted += @(Test-ServerCodePathTrusted -Path (Split-Path -Path $Private:ConsumerPath -Parent)) }
+				# A path that does not exist is reported on its own line: it is not a permissions problem.
+				$Private:NotFound = @($Private:Untrusted | Where-Object { $_ -match ': the path does not exist$' })
+				$Private:Untrusted = @($Private:Untrusted | Where-Object { $_ -notmatch ': the path does not exist$' })
+				If ($Private:NotFound.Count -gt 0)
+				{
+					$Script:ServerCodePathWarned = $true
+					Write-Warning ('NamedPipe: the elevated server is to load code from a folder that does not exist, so it cannot be shown to be admin-only: {0}' -f $Private:NotFound[0])
+				}
 				If ($Private:Untrusted.Count -gt 0)
 				{
 					$Script:ServerCodePathWarned = $true
@@ -569,13 +577,15 @@ Function Start-PipeServerOrClient
 					# function definitions. See Write-HealthPipeCatchRecord.ps1's own .DESCRIPTION.
 					$Private:HealthCatchHelperPath = Join-Path -Path $PSScriptRoot -ChildPath 'Write-HealthPipeCatchRecord.ps1'
 					$Private:HealthPersistPath = Get-MyCatchAuditPersistPath
+					# Spill helpers for a denied persisted write, loaded into the runspace the same way.
+					$Private:HealthSpillHelperPaths = @('Get-MyCatchAuditSpillPath.ps1', 'Write-MyCatchAuditSpill.ps1' | ForEach-Object { Join-Path -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'Functions\vendored') -ChildPath $_ })
 					$HealthRunspace = [RunspaceFactory]::CreateRunspace()
 					$HealthCts = [System.Threading.CancellationTokenSource]::new()
 					$HealthRunspace.Open()
 					$HealthPS = [PowerShell]::Create()
 					$HealthPS.Runspace = $HealthRunspace
 					$null = $HealthPS.AddScript({
-							param($hpn, $acc, $psVer, $Cts, $CatchHelperPath, $PersistPath, $State, $CmdToken)
+							param($hpn, $acc, $psVer, $Cts, $CatchHelperPath, $PersistPath, $State, $CmdToken, $SpillHelperPaths)
 							# 0.16: audit trail for the destructive commands. Plain .NET Event Log write (no module
 							# functions exist in this bare runspace); the 'NamedPipe' source is registered by the
 							# elevated server / Deploy-Modules, and a missing source must never break the listener.
@@ -603,6 +613,9 @@ Function Start-PipeServerOrClient
 							# pipe must still run with the pre-2026-09-11 silent fallback below - there is nothing
 							# else in this bare runspace that could report THIS specific failure.
 							try { . $CatchHelperPath; $CatchAuditAvailable = $true } catch { $null = $_ }
+							# SILENT-OK: the spill helpers are optional; without them a denied persisted write is
+							# reported by Write-HealthPipeCatchRecord's own once-only warning.
+							foreach ($SpillHelper in @($SpillHelperPaths)) { try { . $SpillHelper } catch { $null = $_ } }
 							# Build pipe security inside the runspace from the AccessIdentifier string
 							# array. Building here avoids cross-runspace PipeSecurity object issues.
 							# 0.10 (hardening 4.1a): the empty-$acc fallback grants the CURRENT USER's own
@@ -811,7 +824,7 @@ Function Start-PipeServerOrClient
 									}
 								}
 							}
-						}).AddArgument($HealthPipeName).AddArgument($Private:HealthAccess).AddArgument($PSVersionTable.PSVersion.Major).AddArgument($HealthCts).AddArgument($Private:HealthCatchHelperPath).AddArgument($Private:HealthPersistPath).AddArgument($Script:PipeRequestState).AddArgument($Private:CommandToken)
+						}).AddArgument($HealthPipeName).AddArgument($Private:HealthAccess).AddArgument($PSVersionTable.PSVersion.Major).AddArgument($HealthCts).AddArgument($Private:HealthCatchHelperPath).AddArgument($Private:HealthPersistPath).AddArgument($Script:PipeRequestState).AddArgument($Private:CommandToken).AddArgument($Private:HealthSpillHelperPaths)
 					$null = $HealthPS.BeginInvoke()
 					# === End health pipe listener ===
 
