@@ -4,6 +4,8 @@
 
 Theme: tighter session set-up - who a pipe client or server will talk to is now checked, and the frame carries a direction.
 
+Amended 2026-11-26 (test script only): `Tests\Start-PipeTest.ps1` printed "Get-Process rejected:" in red even when the request succeeded; it now prints it only when the request returned an error.
+
 ### Changed (wire format - both ends are always the same module version; a 0.17 peer is refused with the usual "not an NPF3 frame" message)
 
 - **Frame direction.** Frames are now `NPF3|<direction>|<id>|<length>|<mac>|<payload>` (`C` = client request, `S` = server response or

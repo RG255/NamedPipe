@@ -294,7 +294,8 @@ function Invoke-RequiredActions
 
 	$SendRequestParams.$StrDataObject = 'Get-Process -name explorer'|
   Send-Request @SendRequestParams
-	Write-Host -Object ('Get-Process rejected: {0}{1}' -f $StrCRLF,$SendRequestParams.$StrDataObject.error) -ForegroundColor Red
+	If ($SendRequestParams.$StrDataObject.$StrError)
+	{Write-Host -Object ('Get-Process rejected: {0}{1}' -f $StrCRLF,$SendRequestParams.$StrDataObject.$StrError) -ForegroundColor Red}
 	$SendRequestParams.$StrDataObject.result
 
 	$SendRequestParams.$StrDataObject = 'Set-Window -ProcessId ${0} -Passthru' -f 'pid'|
