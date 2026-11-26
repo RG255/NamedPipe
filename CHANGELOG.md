@@ -4,6 +4,10 @@
 
 Theme: tighter session set-up - who a pipe client or server will talk to is now checked, and the frame carries a direction.
 
+Amended 2026-11-26: added `LiveVersion.psd1` (states the live version; read only when no copy sits beside the version folders); the help of `Clear-MyFunctionTraceLog` shows in `Get-Help` again; the "truncated or altered" test now tolerates the error text wrapping.
+
+Amended 2026-11-26 (tests only): new `Tests\CancelRace.Tests.ps1` (8) covers a cancel that meets a finishing, running or failing request in `Get-SBResult`: a late cancel keeps the real result, a stop reports "Request cancelled by the client", a cancel followed by a throw keeps the error and is marked cancelled, and nothing carries into the next request.
+
 Amended 2026-11-26 (test script only): `Tests\Start-PipeTest.ps1` printed "Get-Process rejected:" in red even when the request succeeded; it now prints it only when the request returned an error.
 
 ### Changed (wire format - both ends are always the same module version; a 0.17 peer is refused with the usual "not an NPF3 frame" message)

@@ -1099,7 +1099,8 @@ Describe 'Receive-Data over a real pipe' -Tag 'Integration' {
 			$Job = Send-RDLinesInBackground -Raw -Lines @($Good.Substring(0, $Good.Length - 5))
 			$Result = & $Script:RDReceiveDataCmd -PipeInfo $Script:RDPipeInfo
 			Wait-RDJob $Job
-			$Result.Error | Should -Match 'truncated or altered'
+			# The error text is formatted to the console width, so the phrase may wrap between any two words.
+			$Result.Error | Should -Match 'truncated\s+or\s+altered'
 		}
 
 		It 'Rejects a response whose frame id is not the request in flight' {
