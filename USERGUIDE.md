@@ -1019,16 +1019,27 @@ NamedPipe vendors a small, generic function-trace facility (`Enable-MyFunctionTr
 `Write-MyFunctionTrace` stays internal). It writes to a log file, never to the console.
 
 ```powershell
-Enable-MyFunctionTrace -Option 2      # -Option is mandatory, 1 to 3
+Enable-MyFunctionTrace -Option 2      # -Option is mandatory: 1, 2, 3, 5, 6 or 7
 # ... run the operation ...
 Disable-MyFunctionTrace
 ```
 
-`-Option` is a bitmask: **1** = ordinary per-function call tracing (every instrumented function, the full
-noisy call flow); **2** = curated action detail (the meaningful steps only, none of the plumbing);
-**3** = both. `Enable-MyFunctionTrace` prints one line saying what was enabled and which file it is
-writing to. Call it BEFORE `Start-PipeSession`: the setting is carried to the elevated server, so a
-client and its own server write to the same file.
+`-Option` is a bitmask: **1** = ordinary per-function call tracing (the full call flow); **2** = curated
+action detail (the meaningful steps only, none of the plumbing); **3** = both. Adding **4** (**5**, **6**,
+**7**) also traces the helper functions: per-item helpers, converters, formatters and screen-refresh
+handlers. These can write a very large log and slow the operation. `Enable-MyFunctionTrace` prints one
+line saying what was enabled and which file it is writing to. Call it BEFORE `Start-PipeSession`: the
+settings are carried to the elevated server when the session starts, so a client and its own server write
+to the same file.
+
+**Filtering by name.** `-Filter` limits the log to matching function names; wildcards are allowed:
+
+```powershell
+Enable-MyFunctionTrace -Option 5 -Filter '*Pipe*', 'Get-SBResult'
+```
+
+A later `Enable-MyFunctionTrace` without `-Filter` keeps the filter (the confirmation line names it);
+`Disable-MyFunctionTrace` clears it.
 
 **Bit 2 detail.** A caller that wants a step recorded passes a short `Detail:[...]` text to
 `Write-MyFunctionTrace -Detail`, guarded by its own bit-2 check. NamedPipe's `Get-SBResult` does this for

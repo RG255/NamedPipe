@@ -83,6 +83,7 @@
 	# mechanism existed - it did not; this is that mechanism, finally built for real.
 	$Private:ServerClientParams.FunctionTraceEnabled   = $env:MyFunctionTraceEnabled
 	$Private:ServerClientParams.FunctionTraceSessionId = $env:MyFunctionTraceSessionId
+	$Private:ServerClientParams.FunctionTraceFilter    = $env:MyFunctionTraceFilter
 	$Private:SendRequestParams = Set-ObjectParameterSet -Dataset $StrSendRequestParams -MyParameters $Private:ServerClientParams
 
 	# Debug output

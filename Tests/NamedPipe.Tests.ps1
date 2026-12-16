@@ -2016,8 +2016,9 @@ Describe 'Function trace facility - per-session file, -Detail, -SkipFrames' -Tag
 			Finally { $env:MyFunctionTraceNoAclWarning = $Saved }
 			$Out.Count | Should -Be 1
 			@($Warn).Count | Should -Be 1
-			($Warn | Out-String) | Should -Match 'readable by every local user'
-			($Warn | Out-String) | Should -Match 'Protect-MyFunctionTraceFolder'
+			$WarnText = (@($Warn) | ForEach-Object { [String]$_.Message }) -join ' '
+			$WarnText | Should -Match 'readable by every local user'
+			$WarnText | Should -Match 'Protect-MyFunctionTraceFolder'
 		}
 
 		It 'stays quiet about the folder when $env:MyFunctionTraceNoAclWarning is set' {

@@ -53,6 +53,7 @@
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
 Import-Module -Name NamedPipe -Force -RequiredVersion 0.18 -ErrorAction Stop
 
+# never traced: throwaway example function in a standalone script, where the module's trace writer is not available.
 Function Global:Test-EchoValue { Param ($Value) return $Value }
 
 Try

@@ -1,4 +1,4 @@
-﻿# VENDORED from CommonScripts\0.2\FunctionsWindows\Set-Window.ps1 by Sync-SharedUtilities [SHA256 53975424B0BB25A693F7EF5F620AEEE944394622AD78F14D85FF54A7C3F3270E] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
+﻿# VENDORED from CommonScripts\0.2\FunctionsWindows\Set-Window.ps1 by Sync-SharedUtilities [SHA256 28046BEB81E1EA6388E6D0A8D7AFB4723E919129A1D9D6A60B4D84541343386E] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
 Function Set-Window
 {
 	<#
@@ -133,15 +133,12 @@ Function Set-Window
 	Begin
 	{
 		# -and (Get-Command...) guard: see ConvertFrom-Serial.ps1's own comment (2026-09-15) - this file
-	# is vendored into modules that never vendor Write-MyFunctionTrace itself, and the process-scoped
-	# $env:MyFunctionTraceEnabled can be '1' there regardless.
-	If ((1 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+		# is vendored into modules that never vendor Write-MyFunctionTrace itself, and the process-scoped
+		# $env:MyFunctionTraceEnabled can be '1' there regardless.
+		If ((1 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
 
-		# Nested helpers below (Add-WindowObjectMember, Get-WindowDetail, Set-WindowParameters,
-		# Get-ScreenResolution, Get-ProcessWindowHandle) are deliberately NOT traced (2026-09-15) - each
-		# is called once per resolved process ID inside this function's own Process block loop, and
-		# Set-Window's own trace stamp above already establishes the operation happened. Same per-item/
-		# stream-processing helper exemption as DnsTools' Format-DnsRecord.
+		# The nested helpers below run once per resolved process ID.
+		# Traced with -Option 5, 6 or 7 only: those helpers.
 
 		# Lazy-load the Window/WindowInfo/WindowPlacement/CONSOLE_FONT_INFO types on first use.
 		# Publish-SetWindowCode compiles a fixed embedded C# string (no user input), so this
@@ -208,57 +205,61 @@ Function Set-Window
 		$StdOutput       = [int]-11
 		$BoundParameters = $PSBoundParameters
 
+		# Traced with -Option 5, 6 or 7 only: nested helper.
 		Function Add-WindowObjectMember
 		{
+			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 			New-Object -TypeName PSObject -Property ([Ordered]@{
-				PSTypeName          = 'System.Automation.WindowInfo'
-				LastErrorMessage    = $LastErrorMessage
-				LastErrorValue      = [Int]$True
-				CBordersX           = [Int]0
-				CBordersY           = [Int]0
-				CBottomRightX       = [Int]0
-				CBottomRightY       = [Int]0
-				CCaptionHeight      = [Int]0
-				CharactersHigh      = [Int]0
-				CharactersWide      = [Int]0
-				ClientWindowHeight  = [Int]0
-				ClientWindowWidth   = [Int]0
-				CHScrollBarHeight   = [Int]0
-				CVScrollBarWidth    = [Int]0
-				ConsoleFontCurrent  = $null
-				ConsoleFontMax      = $null
-				ConsoleHandle       = $null
-				ConsoleWindowHandle = $null
-				CTopLeftX           = [Int]0
-				CTopLeftY           = [Int]0
-				CurrentTitle        = $null
-				FontSizeHeight      = [Int]0
-				FontSizeWidth       = [Int]0
-				IsConsole           = [Int]$False
-				MainWindowHandle    = $null
-				NumberOfDisplays    = [Int]0
-				NumberOfProcesses   = $ProcessCount
-				ProcessID           = $null
-				ProcessInfo         = [PSObject]$null
-				ProcessName         = $null
-				PrimaryDisplay      = $null
-				ScreenWorkingHeight = [Int]0
-				ScreenWorkingWidth  = [Int]0
-				ScreenOriginX       = [Int]0
-				ScreenOriginY       = [Int]0
-				WTopLeftX           = [Int]0
-				WTopLeftY           = [Int]0
-				WBottomRightX       = [Int]0
-				WBottomRightY       = [Int]0
-				WindowHeight        = [Int]0
-				WindowWidth         = [Int]0
-				WindowInfo          = [PSObject]$null
-				WindowMinimised     = [Int]$False
-				WindowState         = 'Unknown'
-				WindowPlacement     = [PSObject]$null
-			})
+					PSTypeName          = 'System.Automation.WindowInfo'
+					LastErrorMessage    = $LastErrorMessage
+					LastErrorValue      = [Int]$True
+					CBordersX           = [Int]0
+					CBordersY           = [Int]0
+					CBottomRightX       = [Int]0
+					CBottomRightY       = [Int]0
+					CCaptionHeight      = [Int]0
+					CharactersHigh      = [Int]0
+					CharactersWide      = [Int]0
+					ClientWindowHeight  = [Int]0
+					ClientWindowWidth   = [Int]0
+					CHScrollBarHeight   = [Int]0
+					CVScrollBarWidth    = [Int]0
+					ConsoleFontCurrent  = $null
+					ConsoleFontMax      = $null
+					ConsoleHandle       = $null
+					ConsoleWindowHandle = $null
+					CTopLeftX           = [Int]0
+					CTopLeftY           = [Int]0
+					CurrentTitle        = $null
+					FontSizeHeight      = [Int]0
+					FontSizeWidth       = [Int]0
+					IsConsole           = [Int]$False
+					MainWindowHandle    = $null
+					NumberOfDisplays    = [Int]0
+					NumberOfProcesses   = $ProcessCount
+					ProcessID           = $null
+					ProcessInfo         = [PSObject]$null
+					ProcessName         = $null
+					PrimaryDisplay      = $null
+					ScreenWorkingHeight = [Int]0
+					ScreenWorkingWidth  = [Int]0
+					ScreenOriginX       = [Int]0
+					ScreenOriginY       = [Int]0
+					WTopLeftX           = [Int]0
+					WTopLeftY           = [Int]0
+					WBottomRightX       = [Int]0
+					WBottomRightY       = [Int]0
+					WindowHeight        = [Int]0
+					WindowWidth         = [Int]0
+					WindowInfo          = [PSObject]$null
+					WindowMinimised     = [Int]$False
+					WindowState         = 'Unknown'
+					WindowPlacement     = [PSObject]$null
+				})
 		}
 
+		# Traced with -Option 5, 6 or 7 only: nested helper.
 		Function Get-WindowDetail
 		{
 			[CmdletBinding()]
@@ -270,6 +271,9 @@ Function Set-Window
 				[Parameter()]
 				[System.IntPtr]$WindowHandle = [System.IntPtr]::Zero
 			)
+
+			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 			$ProcessInfo = Get-Process -Id $ProcessId -ErrorAction Ignore | Select-Object -Property ProcessName, MainWindowHandle, MainModule, MainWindowTitle
 
 			# Determine the effective window handle to operate on:
@@ -395,8 +399,11 @@ Function Set-Window
 			}
 		}
 
+		# Traced with -Option 5, 6 or 7 only: nested helper.
 		Function Set-WindowParameters
 		{
+			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 			if ($BoundParameters.ContainsKey($StrHeight))
 			{
 				if ($BoundParameters.ContainsKey($StrCharacters) -and $WindowObject.IsConsole)
@@ -493,8 +500,11 @@ Function Set-Window
 			}
 		}
 
+		# Traced with -Option 5, 6 or 7 only: nested helper.
 		Function Get-ScreenResolution
 		{
+			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 			$Screens        = [Windows.Forms.Screen]::AllScreens
 			$DisplayNumber  = [int]1
 			foreach ($Screen in $Screens)
@@ -509,6 +519,7 @@ Function Set-Window
 			$WindowObject.NumberOfDisplays = $DisplayNumber - 1
 		}
 
+		# Traced with -Option 5, 6 or 7 only: nested helper.
 		Function Get-ProcessWindowHandle
 		{
 			# Best-effort fallback used ONLY when a process reports MainWindowHandle = 0. Enumerates
@@ -517,6 +528,9 @@ Function Set-Window
 			Param (
 				[String]$ProcessId
 			)
+
+			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 			[System.IntPtr]$Found = [System.IntPtr]::Zero
 			[uint32]$TargetPid = 0
 			if (-not [uint32]::TryParse($ProcessId, [ref]$TargetPid))

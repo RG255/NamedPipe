@@ -35,6 +35,8 @@ If ($Spawned)
 		{ $env:MyFunctionTraceEnabled = $ServerClientParams.FunctionTraceEnabled }
 		if ($ServerClientParams.FunctionTraceSessionId)
 		{ $env:MyFunctionTraceSessionId = $ServerClientParams.FunctionTraceSessionId }
+		if ($ServerClientParams.FunctionTraceFilter)
+		{ $env:MyFunctionTraceFilter = $ServerClientParams.FunctionTraceFilter }
 		# Import the consumer module (e.g. VHD). NamedPipe is already loaded above; importing
 		# VHD (which RequiredModules NamedPipe) or NamedPipe again are both no-ops for NamedPipe.
 		# Prefer full path import (works even when $PSModulePath excludes network/OneDrive drives).
@@ -589,6 +591,7 @@ Function Start-PipeServerOrClient
 							# 0.16: audit trail for the destructive commands. Plain .NET Event Log write (no module
 							# functions exist in this bare runspace); the 'NamedPipe' source is registered by the
 							# elevated server / Deploy-Modules, and a missing source must never break the listener.
+							# never traced: isolated runspace, Write-MyFunctionTrace does not exist here.
 							function Write-HealthEvent([int]$EventId, [string]$Text)
 							{
 								# SILENT-OK: audit write is best-effort; there is no other channel in this bare runspace

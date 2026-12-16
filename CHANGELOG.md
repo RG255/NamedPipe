@@ -4,6 +4,14 @@
 
 Theme: tighter session set-up - who a pipe client or server will talk to is now checked, and the frame carries a direction.
 
+- Amended 2026-12-01 (vendored files): function-trace `-Detail` text is kept on one line (control characters become a space).
+- Amended 2026-12-01 (vendored files): re-vendored the shared functions: function trace: `-Option` 5, 6 and 7 also trace helper functions, new `Enable-MyFunctionTrace -Filter` (wildcards; cleared by `Disable-MyFunctionTrace`; a plain name also matches a function traced from a `begin` block, which the log shows as `Name<Begin>`), `-Option` values offered on Tab; loading the module no longer leaves VariableNotFound records in `$Error`; output-type declarations added. An elevated server now receives the trace filter in force when its session starts.
+Amended 2026-11-30 (vendored files): re-vendored the catch-audit functions: they no longer leave VariableNotFound records in `$Error` when they create their globals (the first caught error in a process used to show eight of them in the error report).
+
+Amended 2026-11-30 (vendored files): re-vendored the shared CommonScripts set; `Get-MyError` now reads a missing property as `$null` (it threw under a caller's `Set-StrictMode` when `$Global:Error` held a bare exception or string), and the shared functions carry the guarded function-trace stamp or a `never traced` comment. No behaviour change while tracing is off.
+
+Amended 2026-11-30 (comments only): documented why the health-listener event writer and an example function carry no function-trace stamp.
+
 Amended 2026-11-26: added `LiveVersion.psd1` (states the live version; read only when no copy sits beside the version folders); the help of `Clear-MyFunctionTraceLog` shows in `Get-Help` again; the "truncated or altered" test now tolerates the error text wrapping.
 
 Amended 2026-11-26 (tests only): new `Tests\CancelRace.Tests.ps1` (8) covers a cancel that meets a finishing, running or failing request in `Get-SBResult`: a late cancel keeps the real result, a stop reports "Request cancelled by the client", a cancel followed by a throw keeps the error and is marked cancelled, and nothing carries into the next request.
