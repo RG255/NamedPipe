@@ -20,7 +20,7 @@ BeforeAll {
 	Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
 	Import-Module $Script:Manifest -Force
 	Mock Write-MyCatchAudit { } -ModuleName NamedPipe
-	$Script:Mtl = @{ Name = 'NamedPipe'; Version = '0.18'; Path = $Script:Manifest }
+	$Script:Mtl = @{ Name = 'NamedPipe'; Version = '0.19'; Path = $Script:Manifest }
 	# One throwaway root for everything a spawned server could write.
 	$Script:Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('np18-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 	$null = New-Item -ItemType Directory -Path (Join-Path $Script:Scratch 'ProgramData') -Force

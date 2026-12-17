@@ -56,17 +56,20 @@
 		}
 		# 0.16: TIMED mode. Send-Request sets ReadTimeoutMs (inactivity, restarted by every message) and/or
 		# DeadlineTicks (absolute, progress does not extend it) on PipeInfo for the duration of one call. With
-		# neither set - the server, and every existing client - this is the historic blocking ReadLine().
-		# When a timed read expires the ReadLineAsync task is KEPT in PipeInfo.PendingRead and the next call
-		# resumes THAT task: the server's eventual response (for example the Cancelled one after a CANCEL) is
-		# then read exactly once, and a second overlapping read on the reader is never started.
+		# neither set - the server, and every existing client - the read blocks until a line arrives.
+		# When a timed read expires, the outstanding read stays with the reader (Read-PipeLine) and is marked in
+		# PipeInfo.PendingRead, so the next call carries on with it: the server's eventual response (for example the
+		# Cancelled one after a CANCEL) is read exactly once.
+		# Every line is bounded by MaxMessageSize, so a peer cannot make this process buffer without limit.
+		$Private:MaxSize = [int]$PipeInfo.$StrMaxMessageSize
+		if ($Private:MaxSize -le 0) { $Private:MaxSize = $DefaultMaxMessageSize }
+		$Private:LineLimit = [int][Math]::Min([long]2147000000, [long]$Private:MaxSize + $PipeFrameOverhead)
 		$Private:IdleMs      = [int]$PipeInfo.$StrReadTimeoutMs
 		$Private:DeadlineTks = [long]$PipeInfo.$StrDeadlineTicks
-		$Private:ReadTask    = $PipeInfo.$StrPendingRead
-		if ($Private:IdleMs -gt 0 -or $Private:DeadlineTks -gt 0 -or $null -ne $Private:ReadTask)
+		$Private:Pending     = $PipeInfo.$StrPendingRead
+		if ($Private:IdleMs -gt 0 -or $Private:DeadlineTks -gt 0 -or $null -ne $Private:Pending)
 		{
-			if ($null -ne $Private:ReadTask) { $PipeInfo.$StrPendingRead = $null }
-			else { $Private:ReadTask = $PipeInfo.$StrReader.ReadLineAsync() }
+			if ($null -ne $Private:Pending) { $PipeInfo.$StrPendingRead = $null }
 			$Private:WaitMs = -1
 			$Private:Why    = 'Inactivity'
 			if ($Private:IdleMs -gt 0) { $Private:WaitMs = $Private:IdleMs }
@@ -76,11 +79,12 @@
 				if ($Private:WaitMs -lt 0 -or $Private:RemainingMs -le $Private:WaitMs)
 				{ $Private:WaitMs = $Private:RemainingMs; $Private:Why = 'MaxRuntime' }
 			}
-			if ($Private:ReadTask.Wait($Private:WaitMs))
-			{ $line = $Private:ReadTask.Result }
+			$Private:Read = Read-PipeLine -Reader $PipeInfo.$StrReader -MaxLength $Private:LineLimit -TimeoutMs $Private:WaitMs
+			if ($Private:Read.Completed)
+			{ $line = $Private:Read.Line }
 			else
 			{
-				$PipeInfo.$StrPendingRead = $Private:ReadTask
+				$PipeInfo.$StrPendingRead = $Private:Read.Task
 				$PipeInfo.$StrTimedOut    = $Private:Why
 				return [Ordered]@{
 					$StrError = ('Receive-Data: no response from the server ({0}, waited {1} ms).' -f $Private:Why, $Private:WaitMs)
@@ -89,7 +93,7 @@
 			}
 		}
 		else
-		{ $line = $PipeInfo.$StrReader.ReadLine() }
+		{ $line = (Read-PipeLine -Reader $PipeInfo.$StrReader -MaxLength $Private:LineLimit).Line }
 		if ($PipeInfo.$StrInfoDisplay -band $InfoDisplayBitDebug)
 		{
 			Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') DEBUG Receive-Data: ReadLine returned, length=$($line.Length)" -ForegroundColor Cyan
@@ -148,6 +152,8 @@
 		# path (2026-09-15, see Send-Data's own comment) - decode it the matching cheap way. Anything
 		# without that prefix is the original, non-chunked ConvertTo-Serial output (raw Base64 text, which
 		# never legitimately starts with 'JCHUNK:') and still needs the full ConvertFrom-Serial path.
+		If (-not $line.StartsWith('JCHUNK:') -and $line.Length -gt $Private:MaxSize)
+		{ throw ('Receive-Data: message rejected: {0} characters is over the MaxMessageSize limit of {1}.' -f $line.Length, $Private:MaxSize) }
 		$received = If ($line.StartsWith('JCHUNK:')) { $line.Substring(7) | ConvertFrom-Json }
 		Else { ConvertFrom-Serial -Text $line }
 		if ($PipeInfo.$StrInfoDisplay -band $InfoDisplayBitDebug)
@@ -172,6 +178,15 @@
 			$transferId = $received.TransferId
 			$totalChunks = $received.TotalChunks
 			$chunksReceived = 1
+			# Checked before any chunk is buffered: the reassembly buffer is sized from the declared total.
+			$Private:TotalLength = [long]$received.TotalLength
+			$Private:DataLength = [long]([string]$received.Data).Length
+			If ([long]$totalChunks -lt 1 -or [long]$totalChunks -gt $MaxPipeChunkCount)
+			{ throw ('Receive-Data: message rejected: the transfer declares {0} chunks (limit {1}).' -f $totalChunks, $MaxPipeChunkCount) }
+			If ($Private:TotalLength -lt 1 -or $Private:TotalLength -gt $Private:MaxSize)
+			{ throw ('Receive-Data: message rejected: the transfer declares {0} characters (MaxMessageSize {1}).' -f $Private:TotalLength, $Private:MaxSize) }
+			If ($Private:DataLength -gt $Private:TotalLength)
+			{ throw 'Receive-Data: message rejected: the chunk data is longer than the transfer declared.' }
 
 			if ($PipeInfo.$StrInfoDisplay -band $InfoDisplayBitDebug)
 			{
@@ -193,13 +208,13 @@
 			{
 				$Private:_chunkTimeoutMs = if ($null -ne $PipeInfo.$StrChunkReadTimeout)
 				{ [int]$PipeInfo.$StrChunkReadTimeout } Else { 30000 }
-				$Private:_lineTask = $PipeInfo.$StrReader.ReadLineAsync()
+				$Private:_chunkRead = Read-PipeLine -Reader $PipeInfo.$StrReader -MaxLength $Private:LineLimit -TimeoutMs $Private:_chunkTimeoutMs
 				# Caught by this function's own outer Catch (below) and converted to $DataObject.$StrError
 				# - never escapes to crash the process. The caller (Start-PipeServerOrClient's main loop,
 				# or a client's own Send-Data) still gets a normal returned DataObject to inspect.
-				If (-not $Private:_lineTask.Wait($Private:_chunkTimeoutMs))
+				If (-not $Private:_chunkRead.Completed)
 				{ throw "Receive-Data: timed out after $Private:_chunkTimeoutMs ms waiting for the next chunk of transfer $transferId." }
-				$line = $Private:_lineTask.Result
+				$line = $Private:_chunkRead.Line
 				# 0.17: continuation chunks are framed too, with the same id as the first.
 				if ($null -eq $line)
 				{ throw "Receive-Data: the pipe closed in the middle of chunked transfer $transferId." }
@@ -216,6 +231,10 @@
 				if ($chunk.IsChunked -and $chunk.TransferId -eq $transferId)
 				{
 					$chunksReceived++
+					$Private:DataLength += ([string]$chunk.Data).Length
+					# Also ends a transfer that repeats a chunk instead of completing.
+					If ($chunksReceived -gt $totalChunks -or $Private:DataLength -gt $Private:TotalLength)
+					{ throw ('Receive-Data: message rejected: transfer {0} sends more chunks or data than it declared.' -f $transferId) }
 					$DataObject = ConvertFrom-Serial -Chunk $chunk
 
 					if ($PipeInfo.$StrInfoDisplay -band $InfoDisplayBitDebug)
@@ -262,6 +281,9 @@
 		# never the payload, which may hold sensitive request text. Write-MyCatchAudit handles its own persist failures.
 		if ($_.Exception.Message -match '^(Pipe frame rejected|Receive-Data: (response carries frame id|request frame id|chunk frame id))')
 		{ Write-MyCatchAudit -Source 'Receive-Data: pipe integrity frame rejected' -ErrorRecord $_ }
+		$Private:OverLimit = $_.Exception.Message -match '^(Pipe line rejected|Receive-Data: message rejected)'
+		if ($Private:OverLimit)
+		{ Write-MyCatchAudit -Source 'Receive-Data: message over the size limit rejected, connection closed' -ErrorRecord $_ }
 		# A chunked transfer that did not complete leaves its partial buffer behind: drop it.
 		if ($transferId) { $null = ConvertFrom-Serial -ClearBuffer -TransferId ([string]$transferId) }
 		# If deserialization failed, $DataObject may not exist
@@ -276,6 +298,17 @@
 		{
 			$null = Set-MyWindowState -ProcessId $DataObject.$StrServerPID -State Restore
 			$DataObject.$StrError = NamedPipe\Get-MyError -Return
+		}
+		# The rest of an over-long message is still in the pipe, so the connection cannot be used again: a server
+		# disconnects (and listens again), a client closes its end.
+		if ($Private:OverLimit -and $PipeInfo.$StrPipe)
+		{
+			try
+			{
+				if ($PipeInfo.$StrPipe -is [System.IO.Pipes.NamedPipeServerStream]) { $PipeInfo.$StrPipe.Disconnect() }
+				else { $PipeInfo.$StrPipe.Dispose() }
+			}
+			catch { Write-MyCatchAudit -Source 'Receive-Data: close the pipe after an over-limit message - it may already be gone' -ErrorRecord $_ -Teardown }
 		}
 	}
 

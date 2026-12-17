@@ -150,6 +150,20 @@ elseif ($r.$StrTimedOut)   { <# server was terminated; open a new session #> }
   each request the policy would have refused writes one Warning to the Application log (source `NamedPipe`, event id 4514) with the
   request id, the first command and the reasons - never the request text or values. Remove `Mode` to enforce.
 
+- **0.19: an elevated session only starts from administrator-only folders.** NamedPipe and your module (`ModuleToLoad.Path`) must be
+  installed for all users (Program Files); otherwise `Start-PipeSession` throws "refusing to start an elevated server", before any
+  UAC prompt. The check covers every file in those folders, what the manifest names outside them, and the PowerShell
+  installation itself (per-user PowerShell is refused). The elevated process repeats the check on NamedPipe's own folder before
+  it loads any NamedPipe code, and does not depend on command names to do so. Development or synced folder only:
+  `-Options @{ AllowUntrustedModulePath = $true }`. The elevated server also does not see current-user modules. PowerShell 7
+  limit: once a request starts a new runspace, the rest of that request sees them again, as does the inside of a job it starts,
+  so load by full path there. A request's change to `PSModulePath` does not last beyond the request, and a module path
+  containing `[` or `]` is refused.
+- **0.19: messages are limited to `MaxMessageSize` characters** (default 256 M). An over-limit request or result comes back in
+  `.Error`; return less or raise the option.
+- **Without a `RequestPolicy`, or with `Mode = 'Audit'`, the server runs whatever your script sends.** Never build a command from
+  input you do not trust.
+
 ## Common pitfalls
 
 - **`$PipeOptions[$StrModuleToLoad]` from a consumer module's scope.** The exported `$Str*` variables are `$null` in PS7

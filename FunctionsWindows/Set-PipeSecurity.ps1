@@ -37,6 +37,7 @@
 	#>
 
 
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds the security object for a pipe that is about to be created; nothing existing changes.')]
 	[CmdletBinding(PositionalBinding = $False)]
 	Param (
 		[Parameter(Mandatory,ValueFromPipeline,HelpMessage = 'Please supply the Username to be given access')]

@@ -21,6 +21,9 @@
 		.PARAMETER Options
 		Optional hashtable of overrides to apply to MyOptions after initial creation.
 		Example: @{ $StrAdminRequired = $True; $StrWindowStyle = $StrMinimized }
+		MaxMessageSize limits one serialized message (characters). An elevated server only starts when NamedPipe and the
+		consumer module are in administrator-only folders and PowerShell itself is too; AllowUntrustedModulePath = $true
+		(development only) warns instead.
 
 		.PARAMETER AccessList
 		Optional string array of pipe security identifiers.
@@ -42,6 +45,7 @@
 		Ordered hashtable with keys $StrServerClientParams and $StrSendRequestParams.
 	#>
 
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The session is what a caller running with -WhatIf needs in order to preview; it must always start.')]
 	[CmdletBinding()]
 	Param(
 		[Parameter(Mandatory)]

@@ -71,8 +71,8 @@
 		$Private:Reader = [System.IO.StreamReader]::new($Private:Client)
 		$Private:WriteTask = $Private:Writer.WriteLineAsync($Private:Line)
 		If (-not $Private:WriteTask.Wait($TimeoutMs)) { return '<no reply>' }
-		$Private:Task = $Private:Reader.ReadLineAsync()
-		If ($Private:Task.Wait($TimeoutMs)) { [string]$Private:Task.Result } Else { '<no reply>' }
+		$Private:Read = Read-PipeLine -Reader $Private:Reader -MaxLength $HealthLineLimit -TimeoutMs $TimeoutMs
+		If ($Private:Read.Completed) { [string]$Private:Read.Line } Else { '<no reply>' }
 	}
 	Catch
 	{

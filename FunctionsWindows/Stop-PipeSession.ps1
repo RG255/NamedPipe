@@ -26,6 +26,7 @@
 		None.
 	#>
 
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Teardown called from Finally blocks; must never prompt or be previewed away.')]
 	[CmdletBinding()]
 	Param(
 		[Parameter(Mandatory)]

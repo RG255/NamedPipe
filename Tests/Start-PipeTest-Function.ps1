@@ -2,6 +2,7 @@
 #requires -Version 5.0
 Function Start-PipeTest
 {
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Manual test harness; starting the session is its purpose.')]
 	[CmdletBinding()]
 	Param (
 		[Parameter(DontShow = $True)]
@@ -30,14 +31,14 @@ Function Start-PipeTest
 	)
 
 	Remove-Module -name NamedPipe -force -ErrorAction SilentlyContinue
-	# Use the DEPLOYED 0.18 by name+version (the spawned server re-resolves the module and the
-	# source dev folder is not on PSModulePath, which caused connect timeouts). Deploy 0.18 first.
-	Import-Module -Name NamedPipe -Force -RequiredVersion 0.18
-	function Invoke-RequiredActions
+	# Use the DEPLOYED 0.19 by name+version (the spawned server re-resolves the module and the
+	# source dev folder is not on PSModulePath, which caused connect timeouts). Deploy 0.19 first.
+	Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+	function Invoke-RequiredAction
 	{
 		<#
 				.SYNOPSIS
-				Describe purpose of "Invoke-RequiredActions" in 1-2 sentences.
+				Describe purpose of "Invoke-RequiredAction" in 1-2 sentences.
 
 				.DESCRIPTION
 				Add a more complete description of what the function does.
@@ -49,7 +50,7 @@ Function Start-PipeTest
 				Describe parameter -PipeInfo.
 
 				.EXAMPLE
-				Invoke-RequiredActions -DataObject Value -PipeInfo Value
+				Invoke-RequiredAction -DataObject Value -PipeInfo Value
 				Describe what this call does
 
 				.NOTES
@@ -57,7 +58,7 @@ Function Start-PipeTest
 
 				.LINK
 				URLs to related sites
-				The first link is opened by Get-Help -Online Invoke-RequiredActions
+				The first link is opened by Get-Help -Online Invoke-RequiredAction
 
 				.INPUTS
 				List of input types that are accepted by this function.
@@ -176,7 +177,7 @@ Function Start-PipeTest
 
 	Get-PSCallStack
 
-	Invoke-RequiredActions
+	Invoke-RequiredAction
 
 	# ===== POST-ACTION HEALTH CHECK =====
 

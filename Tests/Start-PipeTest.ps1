@@ -32,15 +32,15 @@ Param (
 )
 
 Remove-Module -name NamedPipe -force -ErrorAction SilentlyContinue
-# Use the DEPLOYED 0.18 by name+version. Loading source by path timed out because the spawned
-# SERVER process re-resolves the module and the source dev folder is not on PSModulePath. Deploy 0.18
+# Use the DEPLOYED 0.19 by name+version. Loading source by path timed out because the spawned
+# SERVER process re-resolves the module and the source dev folder is not on PSModulePath. Deploy 0.19
 # (side-by-side) and re-deploy after each source change before testing.
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.18
-function Invoke-RequiredActions
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+function Invoke-RequiredAction
 {
 	<#
       .SYNOPSIS
-      Describe purpose of "Invoke-RequiredActions" in 1-2 sentences.
+      Describe purpose of "Invoke-RequiredAction" in 1-2 sentences.
 
       .DESCRIPTION
       Add a more complete description of what the function does.
@@ -52,7 +52,7 @@ function Invoke-RequiredActions
       Describe parameter -PipeInfo.
 
       .EXAMPLE
-      Invoke-RequiredActions -DataObject Value -PipeInfo Value
+      Invoke-RequiredAction -DataObject Value -PipeInfo Value
       Describe what this call does
 
       .NOTES
@@ -60,7 +60,7 @@ function Invoke-RequiredActions
 
       .LINK
       URLs to related sites
-      The first link is opened by Get-Help -Online Invoke-RequiredActions
+      The first link is opened by Get-Help -Online Invoke-RequiredAction
 
       .INPUTS
       List of input types that are accepted by this function.
@@ -402,7 +402,7 @@ try {
 	Write-Host ("[Label] 4.1b - could not read the pipe label: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
 }
 
-Invoke-RequiredActions
+Invoke-RequiredAction
 
 # ===== POST-ACTION HEALTH CHECK =====
 

@@ -1,4 +1,4 @@
-﻿# VENDORED from CommonScripts\0.2\FunctionsWindows\Set-Window.ps1 by Sync-SharedUtilities [SHA256 28046BEB81E1EA6388E6D0A8D7AFB4723E919129A1D9D6A60B4D84541343386E] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
+﻿# VENDORED from CommonScripts\0.2\FunctionsWindows\Set-Window.ps1 by Sync-SharedUtilities [SHA256 70DD885D309B02CA413546360581E513464BE50532411B73885ECE9594763E28] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
 Function Set-Window
 {
 	<#
@@ -65,6 +65,7 @@ Function Set-Window
 	#>
 
 	[OutputType('System.Automation.WindowInfo')]
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Moves or shows windows on request, which is the whole purpose; nothing is lost.')]
 	[CmdletBinding()]
 	Param (
 		[Parameter(ValueFromPipelineByPropertyName = $True, ParameterSetName = 'ProcessId')]
@@ -389,7 +390,7 @@ Function Set-Window
 				if (-not $WindowObject.LastErrorValue -and $BoundParameters.ContainsKey($StrSet))
 				{
 					if ($WindowObject.NumberOfProcesses -eq [int]1)
-					{ Set-WindowParameters }
+					{ Set-WindowParameter }
 					else
 					{
 						$WindowObject.LastErrorValue   = [int]1
@@ -400,8 +401,10 @@ Function Set-Window
 		}
 
 		# Traced with -Option 5, 6 or 7 only: nested helper.
-		Function Set-WindowParameters
+		Function Set-WindowParameter
 		{
+			[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal step of Set-Window; applies the values the caller asked for.')]
+			param()
 			If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
 
 			if ($BoundParameters.ContainsKey($StrHeight))

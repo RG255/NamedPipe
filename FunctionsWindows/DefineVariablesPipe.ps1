@@ -368,6 +368,48 @@ $MyVars = [Ordered]@{
 			Option = $VONone
 			Use    = 'Hashtable with Name/Version of module to import in spawned server'
 		}
+		StrAllowUntrustedModulePath          = @{
+			Value  = 'AllowUntrustedModulePath'
+			Scope  = $VSScript
+			Option = $VONone
+			Use    = '0.19: option, default $false. An elevated server otherwise refuses to load NamedPipe or the consumer module from a folder that is not admin-only. $true (development / synced folder only) warns instead.'
+		}
+		StrMaxMessageSize                    = @{
+			Value  = 'MaxMessageSize'
+			Scope  = $VSScript
+			Option = $VONone
+			Use    = '0.19: option and PipeInfo key: longest serialized message (characters) accepted or sent, whether in one line or in chunks.'
+		}
+		DefaultMaxMessageSize                = @{
+			Value  = [Int]268435456
+			Scope  = $VSScript
+			Option = $VOReadOnly
+			Use    = '0.19: MaxMessageSize when none is given (256 M characters).'
+		}
+		MaxPipeChunkCount                    = @{
+			Value  = [Int]262144
+			Scope  = $VSScript
+			Option = $VOReadOnly
+			Use    = '0.19: most chunks one transfer may declare.'
+		}
+		PipeFrameOverhead                    = @{
+			Value  = [Int]4096
+			Scope  = $VSScript
+			Option = $VOReadOnly
+			Use    = '0.19: allowance on top of MaxMessageSize for the frame header and chunk wrapper of one line.'
+		}
+		PreAuthLineLimit                     = @{
+			Value  = [Int]256
+			Scope  = $VSScript
+			Option = $VOReadOnly
+			Use    = '0.19: longest first line (nonce or hand-in marker) read before a connection is authenticated.'
+		}
+		HealthLineLimit                      = @{
+			Value  = [Int]1024
+			Scope  = $VSScript
+			Option = $VOReadOnly
+			Use    = '0.19: longest health-pipe command or reply line.'
+		}
 		StrRedactPattern                     = @{
 			Value  = 'RedactPattern'
 			Scope  = $VSScript

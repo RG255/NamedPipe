@@ -2,6 +2,8 @@
 Param (
 	[Parameter(ParameterSetName = 'Spawned',DontShow = $True)]
 	[Switch]$Spawned,
+	[Parameter(ParameterSetName = 'Spawned',DontShow = $True)]
+	[Switch]$AllowUntrustedModulePath,
 	[Parameter(Mandatory,HelpMessage = 'Provide the Serial Data to use',ParameterSetName = 'Spawned',DontShow = $True)]
 	[Parameter(DontShow = $True)]
 	[String]$SerialData
@@ -20,6 +22,96 @@ If ($Spawned)
 	Try
 	{
 		$Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
+		# An elevated server looks for modules only in the system folders until NamedPipe is loaded, so nothing a standard
+		# user can write is picked up by name. Plain .NET calls: a cmdlet here could itself auto-load from the old path.
+		$Private:Elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+		$Private:FullModulePath = [string]$env:PSModulePath
+		$Private:ProgramModules = 'WindowsPowerShell\Modules'
+		if ($PSVersionTable.PSVersion.Major -gt 5) { $Private:ProgramModules = 'PowerShell\Modules' }
+		$Private:SystemModulePath = @(
+			[IO.Path]::Combine($PSHOME, 'Modules')
+			[IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), $Private:ProgramModules)
+			[IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules')
+		)
+		if ($Private:Elevated) { $env:PSModulePath = $Private:SystemModulePath -join ';' }
+		# Judges a folder tree (and the folders above it) as admin-only. Only .NET calls: a function named like a cmdlet
+		# (Get-Acl, Get-ChildItem) defined in this session cannot change the verdict. Returns one text line per problem.
+		$Private:CheckFolder = {
+			param([string]$Folder, [string[]]$ExtraTrusted = @())
+			$Found = [System.Collections.Generic.List[string]]::new()
+			$Limit = 20
+			try
+			{
+				if ($Folder -notmatch '^[A-Za-z]:\\') { return @(('{0}: not an absolute path on a local drive' -f $Folder)) }
+				$Root = [System.IO.DirectoryInfo]::new([System.IO.Path]::GetFullPath($Folder))
+				if (-not $Root.Exists) { return @(('{0}: does not exist' -f $Folder)) }
+				$Trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', 'S-1-3-0') + $ExtraTrusted
+				$SidType = [System.Security.Principal.SecurityIdentifier]
+				# Rights that change an item or its permissions (generic write/all included); for a folder above, those that replace it.
+				$Write = 0x10000000 -bor 0x40000000 -bor 2 -bor 4 -bor 16 -bor 64 -bor 256 -bor 65536 -bor 262144 -bor 524288
+				$Replace = 0x10000000 -bor 64 -bor 65536 -bor 262144 -bor 524288
+				$IsCore = $PSVersionTable.PSVersion.Major -gt 5
+				$Passed = [System.Collections.Generic.HashSet[string]]::new()
+				$Judge = {
+					param($Item, [int]$Mask, [bool]$Cache)
+					if ($IsCore) { $Acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($Item) } else { $Acl = $Item.GetAccessControl() }
+					$Key = $null
+					if ($Cache)
+					{
+						# Most files share one security descriptor, so one that passed is not judged again.
+						$Key = '{0}|{1}' -f $Mask, $Acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]'Access,Owner')
+						if ($Passed.Contains($Key)) { return }
+					}
+					$Bad = [System.Collections.Generic.List[string]]::new()
+					$Owner = $Acl.GetOwner($SidType)
+					if ($null -eq $Owner -or $Trusted -notcontains $Owner.Value)
+					{ $Bad.Add(('{0}: owned by {1}, not Administrators, SYSTEM or TrustedInstaller' -f $Item.FullName, $Owner)) }
+					foreach ($Rule in $Acl.GetAccessRules($true, $true, $SidType))
+					{
+						if ($Rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+						$Who = [string]$Rule.IdentityReference.Value
+						# OWNER RIGHTS entries only limit the owner, which is already required to be trusted.
+						if ($Trusted -contains $Who -or $Who -eq 'S-1-3-4') { continue }
+						if (([int]$Rule.PropagationFlags -band 2) -ne 0) { continue }
+						$Bits = [int]$Rule.FileSystemRights -band $Mask
+						if ($Bits -ne 0) { $Bad.Add(('{0}: {1} may write ({2})' -f $Item.FullName, $Who, [System.Security.AccessControl.FileSystemRights]$Bits)) }
+					}
+					if ($Bad.Count -eq 0) { if ($Key) { $null = $Passed.Add($Key) } }
+					else { foreach ($Line in $Bad) { $Found.Add($Line) } }
+				}
+				if (([int]$Root.Attributes -band 0x400) -ne 0) { $Found.Add(('{0}: is a link (junction or symbolic link)' -f $Root.FullName)) }
+				& $Judge $Root $Write $false
+				$Stack = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
+				$Stack.Push($Root)
+				while ($Stack.Count -gt 0 -and $Found.Count -lt $Limit)
+				{
+					$Dir = $Stack.Pop()
+					foreach ($Child in $Dir.EnumerateFileSystemInfos())
+					{
+						if ($Found.Count -ge $Limit) { break }
+						if (([int]$Child.Attributes -band 0x400) -ne 0) { $Found.Add(('{0}: is a link (junction or symbolic link)' -f $Child.FullName)); continue }
+						& $Judge $Child $Write $true
+						if ($Child -is [System.IO.DirectoryInfo]) { $Stack.Push($Child) }
+					}
+				}
+				$Up = $Root.Parent
+				while ($Up -and $Found.Count -lt $Limit)
+				{
+					if (([int]$Up.Attributes -band 0x400) -ne 0) { $Found.Add(('{0}: is a link (junction or symbolic link)' -f $Up.FullName)) }
+					& $Judge $Up $Replace $false
+					$Up = $Up.Parent
+				}
+			}
+			catch { $Found.Add(('{0}: could not be checked ({1})' -f $Folder, $_.Exception.Message)) }
+			return $Found.ToArray()
+		}
+		# NamedPipe's own folder is judged before any of its code is loaded. (This script is already running, so the check
+		# protects what is loaded after it: the module code and the consumer.) The client passes the override as a switch
+		# because the serialised parameters can only be read with the module.
+		$Private:OwnFindings = @()
+		if ($Private:Elevated) { $Private:OwnFindings = @(& $Private:CheckFolder ([IO.Path]::GetDirectoryName($PSScriptRoot))) }
+		if ($Private:OwnFindings.Count -gt 0 -and -not $AllowUntrustedModulePath)
+		{ throw ('NamedPipe: refusing to load the module, its own folder is not admin-only: {0}' -f $Private:OwnFindings[0]) }
 		# Bootstrap: $PSScriptRoot resolves to this script's installed FunctionsWindows\ directory.
 		# Import the owning NamedPipe manifest so ConvertFrom-Serial is available before we
 		# deserialise ServerClientParams. Works independently of profile or PSModulePath state.
@@ -37,14 +129,48 @@ If ($Spawned)
 		{ $env:MyFunctionTraceSessionId = $ServerClientParams.FunctionTraceSessionId }
 		if ($ServerClientParams.FunctionTraceFilter)
 		{ $env:MyFunctionTraceFilter = $ServerClientParams.FunctionTraceFilter }
-		# Import the consumer module (e.g. VHD). NamedPipe is already loaded above; importing
-		# VHD (which RequiredModules NamedPipe) or NamedPipe again are both no-ops for NamedPipe.
-		# Prefer full path import (works even when $PSModulePath excludes network/OneDrive drives).
+		# Call via NamedPipe module scope because the functions used here are internal (not exported).
+		# Match by path: the NamedPipe module whose ModuleBase contains this script file, so a different version also
+		# loaded (by a profile or a consumer) is never picked.
+		$Private:module = Get-Module -Name NamedPipe | Where-Object { $PSScriptRoot -like "$($_.ModuleBase)\*" } | Select-Object -First 1
+		if (-not $Private:module)
+		{ throw 'NamedPipe: the module owning the server script is not loaded.' }
+		$Private:AllowUntrusted = $ServerClientParams.AllowUntrustedModulePath -is [bool] -and $ServerClientParams.AllowUntrustedModulePath
+		if ($Private:OwnFindings.Count -gt 0)
+		{ Write-Warning -Message ('NamedPipe: AllowUntrustedModulePath is set; its own folder is not admin-only: {0}' -f $Private:OwnFindings[0]) }
+		if ($Private:Elevated)
+		{
+			# The override keeps the module path as it was; otherwise only its admin-only entries come back.
+			$Private:NewPath = $Private:FullModulePath
+			if (-not $Private:AllowUntrusted)
+			{
+				$Private:Trusted = & $Private:module { param($p) Select-PipeTrustedModulePath -PSModulePath $p } $Private:FullModulePath
+				$Private:NewPath = (@(([string]$Private:Trusted).Split(';')) + $Private:SystemModulePath | Where-Object { $_ } | Select-Object -Unique) -join ';'
+			}
+			$env:PSModulePath = $Private:NewPath
+			# PowerShell 7 puts the user's module folder back whenever a runspace opens, so the server keeps removing it.
+			if (-not $Private:AllowUntrusted) { & $Private:module { $Script:PipeFilterModulePath = $true } }
+		}
+		# Import the consumer module by the full path the client resolved (never by name). Path is $null when there is
+		# nothing further to load: NamedPipe itself is already loaded above and is never imported twice.
 		$Private:mtl = $ServerClientParams.ModuleToLoad
-		if ($Private:mtl.Path -and (Test-Path -Path $Private:mtl.Path))
-		{ Import-Module -Name $Private:mtl.Path -ErrorAction Stop }
-		else
-		{ Import-Module -Name $Private:mtl.Name -RequiredVersion $Private:mtl.Version -ErrorAction Stop }
+		if ($Private:mtl.Path)
+		{
+			if (-not [IO.File]::Exists([string]$Private:mtl.Path))
+			{ throw ('NamedPipe: the module to load [{0}] does not exist.' -f $Private:mtl.Path) }
+			# Checked again here, immediately before the import.
+			if ($Private:Elevated -and -not $Private:AllowUntrusted)
+			{
+				# The .NET check runs first and does not depend on command names; the module check adds what a manifest names outside the folder.
+				$Private:ConsumerFolder = [IO.Path]::GetDirectoryName([string]$Private:mtl.Path)
+				$Private:Findings = @(& $Private:CheckFolder $Private:ConsumerFolder) + @(& $Private:module { param($p) Test-ServerCodePathTrusted -Path $p } $Private:ConsumerFolder)
+				if ($Private:Findings.Count -gt 0)
+				{ throw ('NamedPipe: refusing to load the module, its folder is not admin-only: {0}' -f $Private:Findings[0]) }
+			}
+			Import-Module -Name $Private:mtl.Path -ErrorAction Stop
+		}
+		elseif ($Private:mtl.Name -ne 'NamedPipe')
+		{ throw ('NamedPipe: no resolved path for the module to load [{0}].' -f $Private:mtl.Name) }
 		# InfoDisplay bitmask: 1=server/client progress, 2=Show-VerboseData, 4=debug output
 		if ($ServerClientParams.$StrInfoDisplay -band 4)
 		{
@@ -58,17 +184,6 @@ If ($Spawned)
 		}
 
 		$ServerClientParams.$StrSpawned = $True
-		# Call via NamedPipe module scope because Start-PipeServerOrClient is internal (not exported)
-		# Always use 'NamedPipe' here regardless of $ModuleName - the function lives in NamedPipe's scope
-		# Match by path: find the NamedPipe module whose ModuleBase contains this script file.
-		# This correctly identifies the owning version even when a newer NamedPipe version is
-		# simultaneously loaded (e.g. profile auto-imports v0.5, consumer module imports v0.7).
-		$Private:module = Get-Module -Name NamedPipe | Where-Object { $PSScriptRoot -like "$($_.ModuleBase)\*" } | Select-Object -First 1
-		if (-not $Private:module)
-		{
-			# Fallback: highest loaded version (shouldn't be reached in normal operation)
-			$Private:module = Get-Module -Name NamedPipe | Sort-Object -Property Version -Descending | Select-Object -First 1
-		}
 		$Private:module.Invoke({
 				param($data)
 				Start-PipeServerOrClient -SerialData $data
@@ -145,6 +260,7 @@ Function Start-PipeServerOrClient
 	#>
 
 
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal plumbing for the session; a preview must still get a working pipe.')]
 	[CmdletBinding(PositionalBinding = $False)]
 	Param (
 		[Parameter(Mandatory,HelpMessage = 'Provide the Serial Data to use',DontShow = $True)]
@@ -176,16 +292,9 @@ Function Start-PipeServerOrClient
 			If (-not $Administrator -and $ServerClientParams.AdminRequired)
 			{$ProcessVerb = 'RunAs'}
 			$ServerClientParams.$StrAdminRequired = $False
-			# Loaded-first, -ListAvailable fallback - same shape as a consumer's own NamedPipe
-			# lookup (61-63). Without the fallback, a caller whose module auto-load path leaves NamedPipe
-			# not yet resolvable via a loaded-only Get-Module lookup gets $null here, and Join-Path's own
-			# -Path parameter (literally named 'Path') then throws "Cannot bind argument to parameter
-			# 'Path' because it is null." - confirmed live 2026-09-24 via a real consumer run
-			# from a fresh, non-elevated pwsh session with no explicit prior Import-Module.
-			$Private:npModule = Get-Module -Name 'NamedPipe' -ErrorAction SilentlyContinue | Sort-Object -Property Version -Descending | Select-Object -First 1
-			if ($null -eq $Private:npModule)
-			{ $Private:npModule = Get-Module -Name 'NamedPipe' -ListAvailable -ErrorAction SilentlyContinue | Sort-Object -Property Version -Descending | Select-Object -First 1 }
-			$Private:ServerScript = Join-Path $Private:npModule.ModuleBase 'FunctionsWindows\Start-PipeServerOrClient.ps1'
+			# The server runs the script of THIS copy of the module, never another copy that happens to be loaded or installed.
+			$Private:npBase = Split-Path -Path $PSScriptRoot -Parent
+			$Private:ServerScript = Join-Path $PSScriptRoot 'Start-PipeServerOrClient.ps1'
 			# Launch the server with -File and the script path DOUBLE-QUOTED inside a single argument
 			# string, so a module path containing a space (e.g. under C:\Program Files\...) is passed
 			# intact. Notes on why other forms fail here:
@@ -198,37 +307,25 @@ Function Start-PipeServerOrClient
 			# nonce is left off it: the server adopts the one the client presents over the pipe (see the handshake in the server loop).
 			$Private:NonceViaPipe = $ProcessVerb -eq 'RunAs'
 			If ($null -ne $ServerClientParams.$StrNonceViaPipe) { $Private:NonceViaPipe = [bool]$ServerClientParams.$StrNonceViaPipe }
-			$Private:SpawnParams = $ServerClientParams
+			# Resolve what the server will load, and refuse it for an elevated server if a standard user could change it.
+			# This runs before the spawn, so before any UAC prompt.
+			$Private:AllowUntrusted = $ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath
+			$Private:SpawnModule = Resolve-PipeServerModule -ModuleToLoad $ServerClientParams.$StrModuleToLoad -RunningBase $Private:npBase -Elevated:($ProcessVerb -eq 'RunAs' -or $Administrator) -AllowUntrusted:$Private:AllowUntrusted
+			# The PowerShell that gets elevated (and its Modules folder) is held to the same rule as the modules.
+			$Executable = Resolve-PipeServerExecutable -Path $Executable -Elevated:($ProcessVerb -eq 'RunAs' -or $Administrator) -AllowUntrusted:$Private:AllowUntrusted
+			$Private:SpawnParams = [Ordered]@{}
+			ForEach ($Private:Key in $ServerClientParams.Keys) { $Private:SpawnParams[$Private:Key] = $ServerClientParams[$Private:Key] }
+			$Private:SpawnParams[$StrModuleToLoad] = $Private:SpawnModule
 			If ($Private:NonceViaPipe -and $ServerClientParams.$StrNonce)
 			{
-				$Private:SpawnParams = [Ordered]@{}
-				ForEach ($Private:Key in $ServerClientParams.Keys)
-				{ If ([string]$Private:Key -cne $StrNonce) { $Private:SpawnParams[$Private:Key] = $ServerClientParams[$Private:Key] } }
+				$Private:SpawnParams.Remove($StrNonce)
 				$Private:SpawnParams[$StrNonceViaPipe] = $true
 				$Private:SpawnParams[$StrExpectedClientPid] = [uint32]$PID
 			}
-			$Private:ServerArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Spawned -SerialData {1}' -f $Private:ServerScript, (ConvertTo-Serial -Object $Private:SpawnParams -Encoding Utf8)
-			If ($ProcessVerb -eq 'RunAs' -and -not $Script:ServerCodePathWarned)
-			{
-				# The elevated server loads NamedPipe and the consumer module from these folders; warn once per process
-				# when a standard user could modify them (deployed Program Files copies are admin-only and stay silent).
-				$Private:Untrusted = @(Test-ServerCodePathTrusted -Path $Private:npModule.ModuleBase)
-				$Private:ConsumerPath = $ServerClientParams.ModuleToLoad.Path
-				If ($Private:ConsumerPath) { $Private:Untrusted += @(Test-ServerCodePathTrusted -Path (Split-Path -Path $Private:ConsumerPath -Parent)) }
-				# A path that does not exist is reported on its own line: it is not a permissions problem.
-				$Private:NotFound = @($Private:Untrusted | Where-Object { $_ -match ': the path does not exist$' })
-				$Private:Untrusted = @($Private:Untrusted | Where-Object { $_ -notmatch ': the path does not exist$' })
-				If ($Private:NotFound.Count -gt 0)
-				{
-					$Script:ServerCodePathWarned = $true
-					Write-Warning ('NamedPipe: the elevated server is to load code from a folder that does not exist, so it cannot be shown to be admin-only: {0}' -f $Private:NotFound[0])
-				}
-				If ($Private:Untrusted.Count -gt 0)
-				{
-					$Script:ServerCodePathWarned = $true
-					Write-Warning ('NamedPipe: the elevated server will load code from a location that is not admin-only ({0}). Deploy the modules (Program Files) for elevated use. First finding: {1}' -f $Private:Untrusted.Count, $Private:Untrusted[0])
-				}
-			}
+			# The override also goes on the command line: the elevated bootstrap judges its own folder before it can read the serialised parameters.
+			$Private:AllowSwitch = ''
+			If ($Private:AllowUntrusted) { $Private:AllowSwitch = '-AllowUntrustedModulePath ' }
+			$Private:ServerArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Spawned {2}-SerialData {1}' -f $Private:ServerScript, (ConvertTo-Serial -Object $Private:SpawnParams -Encoding Utf8), $Private:AllowSwitch
 			$ProcessInfo = @{
 				FilePath     = $Executable
 				Passthru     = $True
@@ -405,6 +502,7 @@ Function Start-PipeServerOrClient
 					$ServerClientParams.$StrPipeInfo.$StrChunkSize = $ServerClientParams.$StrChunkSize
 					$ServerClientParams.$StrPipeInfo.$StrDepth = $ServerClientParams.$StrDepth
 					$ServerClientParams.$StrPipeInfo.$StrChunkReadTimeout = $ServerClientParams.$StrChunkReadTimeout
+					$ServerClientParams.$StrPipeInfo.$StrMaxMessageSize = $ServerClientParams.$StrMaxMessageSize
 					# === 0.11 hardening (4.2): capability-nonce handshake ===
 					# The client's FIRST line on a fresh connection must equal the nonce handed to this
 					# server at spawn. This gates admission WITHOUT pinning to a PID, so the VHDTools
@@ -416,10 +514,11 @@ Function Start-PipeServerOrClient
 						$Private:PresentedNonce = $null
 						Try
 						{
-							$Private:NonceReadTask = $ServerClientParams.$StrPipeInfo.$StrReader.ReadLineAsync()
-							If ($Private:NonceReadTask.Wait([int]$ServerClientParams.$StrClientConnectTimeout))
-							{$Private:PresentedNonce = $Private:NonceReadTask.Result}
+							# Read before authentication, so held to a few hundred characters.
+							$Private:NonceRead = Read-PipeLine -Reader $ServerClientParams.$StrPipeInfo.$StrReader -MaxLength $PreAuthLineLimit -TimeoutMs ([int]$ServerClientParams.$StrClientConnectTimeout)
+							If ($Private:NonceRead.Completed) {$Private:PresentedNonce = $Private:NonceRead.Line}
 						}
+						# SILENT-OK: an over-long or broken first line rejects the connection below, which is logged.
 						Catch
 						{$Private:PresentedNonce = $null}
 						$Private:_admit = $false
@@ -486,6 +585,7 @@ Function Start-PipeServerOrClient
 					Add-ServerLogEntry -Message 'client connected and validated'
 					Function Stop-HealthPipe
 					{
+						[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Teardown of the listener this session created; must never prompt.')]
 						[CmdletBinding(PositionalBinding = $False)]
 						Param (
 							[Parameter(Mandatory,HelpMessage = 'Provide the HealthPipeName')]
@@ -581,13 +681,21 @@ Function Start-PipeServerOrClient
 					$Private:HealthPersistPath = Get-MyCatchAuditPersistPath
 					# Spill helpers for a denied persisted write, loaded into the runspace the same way.
 					$Private:HealthSpillHelperPaths = @('Get-MyCatchAuditSpillPath.ps1', 'Write-MyCatchAuditSpill.ps1' | ForEach-Object { Join-Path -Path (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'Functions\vendored') -ChildPath $_ })
+					$Private:HealthReaderPath = Join-Path -Path $PSScriptRoot -ChildPath 'Read-PipeLine.ps1'
+					# Elevated server only: the module path to hold on to. PowerShell 7 puts the user's module folder at the front
+					# again when a runspace opens, so it is set back after the Open below and around every request.
+					$Private:ServerModulePath = $null
+					If ($Script:PipeFilterModulePath) { $Private:ServerModulePath = Select-PipeTrustedModulePath -PSModulePath $env:PSModulePath }
 					$HealthRunspace = [RunspaceFactory]::CreateRunspace()
 					$HealthCts = [System.Threading.CancellationTokenSource]::new()
 					$HealthRunspace.Open()
+					If ($null -ne $Private:ServerModulePath) { $env:PSModulePath = $Private:ServerModulePath }
 					$HealthPS = [PowerShell]::Create()
 					$HealthPS.Runspace = $HealthRunspace
 					$null = $HealthPS.AddScript({
-							param($hpn, $acc, $psVer, $Cts, $CatchHelperPath, $PersistPath, $State, $CmdToken, $SpillHelperPaths)
+							param($hpn, $acc, $psVer, $Cts, $CatchHelperPath, $PersistPath, $State, $CmdToken, $SpillHelperPaths, $ReaderPath, $LineLimit)
+							# The bounded line reader; without it no command can be read, so a load failure ends the listener.
+							. $ReaderPath
 							# 0.16: audit trail for the destructive commands. Plain .NET Event Log write (no module
 							# functions exist in this bare runspace); the 'NamedPipe' source is registered by the
 							# elevated server / Deploy-Modules, and a missing source must never break the listener.
@@ -709,9 +817,10 @@ Function Start-PipeServerOrClient
 									$failCount = 0
 									# A peer that connects and sends nothing must not hold the listener: the read is bounded and
 									# the connection is dropped (msg stays $null, so nothing below acts on it).
-									$readTask = $hReader.ReadLineAsync()
+									# Bounded in length too: an over-long line throws to the catch below and the connection is dropped.
 									$msg = $null
-									if ($readTask.Wait(3000)) { $msg = $readTask.Result }
+									$read = Read-PipeLine -Reader $hReader -MaxLength $LineLimit -TimeoutMs 3000
+									if ($read.Completed) { $msg = $read.Line }
 									if ($msg -and ($msg -eq 'STOP' -or $msg.StartsWith('STOP:')))
 									{
 										# Poison pill - exit the health loop cleanly. It must carry the command token (STOP:<token>);
@@ -827,7 +936,7 @@ Function Start-PipeServerOrClient
 									}
 								}
 							}
-						}).AddArgument($HealthPipeName).AddArgument($Private:HealthAccess).AddArgument($PSVersionTable.PSVersion.Major).AddArgument($HealthCts).AddArgument($Private:HealthCatchHelperPath).AddArgument($Private:HealthPersistPath).AddArgument($Script:PipeRequestState).AddArgument($Private:CommandToken).AddArgument($Private:HealthSpillHelperPaths)
+						}).AddArgument($HealthPipeName).AddArgument($Private:HealthAccess).AddArgument($PSVersionTable.PSVersion.Major).AddArgument($HealthCts).AddArgument($Private:HealthCatchHelperPath).AddArgument($Private:HealthPersistPath).AddArgument($Script:PipeRequestState).AddArgument($Private:CommandToken).AddArgument($Private:HealthSpillHelperPaths).AddArgument($Private:HealthReaderPath).AddArgument($HealthLineLimit)
 					$null = $HealthPS.BeginInvoke()
 					# === End health pipe listener ===
 
@@ -867,7 +976,10 @@ Function Start-PipeServerOrClient
 										If ($DataObject.$StrData)
 										{Show-VerboseData -Object $DataObject.$StrData -Display -Title ('DataObject.{0}' -f $StrData)}
 									}
+									# An earlier request may have opened a runspace or a job, which adds the user's module folder again.
+									If ($null -ne $Private:ServerModulePath) { $env:PSModulePath = $Private:ServerModulePath }
 									$DataObject = Get-SBResult -DataObject $DataObject
+									If ($null -ne $Private:ServerModulePath) { $env:PSModulePath = $Private:ServerModulePath }
 									If ($ServerClientParams.$StrInfoDisplay -band 2)
 									{
 										Show-VerboseData -Object ('Scriptblock Error: {0}' -f $DataObject.$StrError) -Display -Title 'ScriptBlock Error State'
@@ -1090,6 +1202,7 @@ Function Start-PipeServerOrClient
 				$ServerClientParams.$StrPipeInfo.$StrChunkSize = $ServerClientParams.$StrChunkSize
 				$ServerClientParams.$StrPipeInfo.$StrDepth = $ServerClientParams.$StrDepth
 				$ServerClientParams.$StrPipeInfo.$StrChunkReadTimeout = $ServerClientParams.$StrChunkReadTimeout
+				$ServerClientParams.$StrPipeInfo.$StrMaxMessageSize = $ServerClientParams.$StrMaxMessageSize
 				# 0.11 hardening (4.2): present the capability nonce as the FIRST line so the server admits us.
 				# A hand-off client (different PID) presenting the same nonce is admitted too.
 				If ($ServerClientParams.$StrHandin)
@@ -1099,11 +1212,11 @@ Function Start-PipeServerOrClient
 					$ServerClientParams.$StrPipeInfo.$StrWriter.WriteLine($StrHandinMarker)
 					Try
 					{
-						$Private:_hnTask = $ServerClientParams.$StrPipeInfo.$StrReader.ReadLineAsync()
-						If ($Private:_hnTask.Wait([int]$ServerClientParams.$StrClientConnectTimeout))
-						{ $ServerClientParams.$StrNonce = [string]$Private:_hnTask.Result }
+						$Private:_hnRead = Read-PipeLine -Reader $ServerClientParams.$StrPipeInfo.$StrReader -MaxLength $PreAuthLineLimit -TimeoutMs ([int]$ServerClientParams.$StrClientConnectTimeout)
+						If ($Private:_hnRead.Completed)
+						{ $ServerClientParams.$StrNonce = [string]$Private:_hnRead.Line }
 					}
-					Catch { $null = $_ }
+					Catch { Write-MyCatchAudit -Source 'Start-PipeServerOrClient: no usable nonce was received for the hand-in - the connection is reported as failed' -ErrorRecord $_ }
 					If (-not $ServerClientParams.$StrNonce) { $ServerClientParams.$StrPipeInfo.$StrError = $True }
 				}
 				ElseIf ($ServerClientParams.$StrNonce)

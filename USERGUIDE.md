@@ -1,4 +1,4 @@
-﻿# NamedPipe Module v0.18 - User Guide
+﻿# NamedPipe Module v0.19 - User Guide
 
 For a short, practical guide to the session patterns and pitfalls when calling NamedPipe from your own scripts, see
 [Docs/UsingFromScripts.md](Docs/UsingFromScripts.md). This guide is the full reference.
@@ -19,6 +19,7 @@ The NamedPipe module provides Inter-Process Communication (IPC) between PowerShe
 - SHA-256 checksum verification for chunked data integrity
 - **Authenticated integrity frame on every pipe line (0.17)** - id, length and payload covered by an HMAC keyed from the session nonce, verified at both ends; replays refused
 - **Direction-marked frames, server-process check and nonce handover (0.18)** - a request frame is never accepted as a response; the client confirms the pipe is served by the process it started before sending the nonce; an elevated server takes the nonce over the pipe; a request policy can run in Audit mode first
+- **Safer loading, identities and limits (0.19)** - an elevated server loads only from administrator-only folders, by full path; access identities are resolved by their full name; pipe lines and messages have a size limit
 - Built-in debug output at multiple verbosity levels
 - **FunctionExportTable** - internal functions are no longer exported by default
 - **Consumer module tracking** - spawned server automatically imports consumer modules
@@ -72,7 +73,7 @@ only where you can test that list thoroughly.
 
 | Feature | Description |
 |---------|-------------|
-| `RequestPolicy` option (request allowlist) | Session-level option that constrains what the elevated server will execute. When set, every request must pass a **default-deny AST allowlist** BEFORE it runs: only calls to commands in `AllowedCommands`, with literal/variable/array/hashtable arguments, are permitted; everything else (Add-Type, `&`/`.` invocation, Invoke-Expression, `.NET` method/type expressions, in-request function defs, computed/interpolated arguments, and - by default-deny - any construct not on the allow list, e.g. a `LanguageMode` assignment) is rejected. On rejection the server does NOT execute and returns `Error = 'Request blocked by pipe request policy: <reason>'`. **Not set = no enforcement (unchanged from 0.9).** |
+| `RequestPolicy` option (request allowlist) | Session-level option that constrains what the elevated server will execute. When set, every request must pass a **default-deny AST allowlist** BEFORE it runs: only calls to commands in `AllowedCommands`, with literal/variable/array/hashtable arguments, are permitted; everything else (Add-Type, `&`/`.` invocation, Invoke-Expression, `.NET` method/type expressions, in-request function defs, computed/interpolated arguments, and - by default-deny - any construct not on the allow list, e.g. a `LanguageMode` assignment) is rejected. On rejection the server does NOT execute and returns `Error = 'Request blocked by pipe request policy: <reason>'`. **Not set = no enforcement (unchanged from 0.9): the server runs whatever the authenticated client sends.** |
 
 **Usage:**
 
@@ -352,6 +353,19 @@ Options (set through `Start-PipeSession -Options`, like the others in the Config
 What is not checked automatically: a client that connects to an existing server by name (a hand-off, or a hand-built connection) does
 not know which process to expect and skips the server check.
 
+### What's New in v0.19 (what an elevated server may load, access identities, size limits)
+
+| Area | What 0.19 does |
+|---|---|
+| Elevated code paths | An elevated server is refused, before any UAC prompt, when the NamedPipe folder or your module's folder is not administrator-only. See "Server code paths". |
+| Loading | Your module is imported by the full path resolved in the client, never by name; NamedPipe is never imported twice. See "Consumer Module Import". |
+| Server module path | An elevated server's `PSModulePath` keeps only administrator-only folders, so current-user modules are not found inside it. |
+| Access identities | Resolved by their full name to a SID. See "Access Control". |
+| Size limits | `MaxMessageSize` (see the Configuration Reference), plus fixed limits on the first line of a connection and on health-pipe lines. |
+
+The request policy is unchanged and still opt-in: with no `RequestPolicy`, or one in `Mode = 'Audit'`, nothing is enforced and the
+server runs whatever the authenticated client sends.
+
 ## Architecture
 
 The module uses a client-server architecture over Windows Named Pipes:
@@ -392,7 +406,7 @@ The `$Str*` variables (e.g., `$StrInfoDisplay`, `$StrChunkSize`) are string cons
 ```powershell
 # Step 1: Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.8
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
 
 # Step 2: Capture bound parameters and start session
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -663,7 +677,7 @@ Param (
 ```powershell
 # 1. Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.8
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
 
 # 2. Capture bound parameters
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -778,6 +792,8 @@ These are set via script parameters or the `Options` hashtable in `Start-PipeSes
 | `RedactPotentialSecrets` (v0.15+) | Bool | $True | Gates the built-in structural base64 check described below. See that section before changing this. |
 | `NonceViaPipe` (v0.18+) | Bool | unset (automatic) | `$true`: every server takes the session nonce over the pipe instead of from its start-up command; `$false`: always on the start-up command. Unset: over the pipe when the server is started elevated. |
 | `VerifyServerPid` (v0.18+) | Bool | $True | The client refuses to send its nonce to a pipe served by a process other than the server it started. Switch off only to diagnose a "refusing to use the pipe" report. |
+| `MaxMessageSize` (v0.19+) | Int | 268435456 | Longest serialized message, in characters (Base64 of the whole data object, so larger than the data itself), sent or accepted by either end. A larger request is not sent (`.Error` says so, session stays open); a larger result is replaced by that error. |
+| `AllowUntrustedModulePath` (v0.19+) | Bool | $False | Development or synced folder only: start an elevated server from folders that are not administrator-only, with a warning. Anything a standard user can change there then runs elevated. |
 | `WaitSeconds` (v0.16+) | Int | 300 | With `Wait` set: seconds the server window stays open after the pipe exits or the server crashes (1..3600; a keypress ends it early). Replaces the unbounded `Pause`. |
 
 ### RedactPattern (v0.5+)
@@ -912,7 +928,9 @@ $Session = Start-PipeSession -MyParameters $Private:MyBoundParameters -AccessLis
 'Username:Allow'                  # Shorthand - becomes 'Username:Allow:ReadWrite'
 ```
 
-Access identifiers are validated by `Test-AccessIdentifier` which checks that the user or group exists locally before the pipe is created.
+Access identifiers are validated by `Test-AccessIdentifier` before the pipe is created: the whole name must resolve to a SID, which
+is the same lookup that grants the access. Local users and groups, `DOMAIN\User` (the domain must be reachable), `BUILTIN\` and
+well-known accounts (`Everyone`, `NT AUTHORITY\SYSTEM`) work; an unknown domain or name is rejected, as is the `.\User` form.
 The short forms work: `'Users'` means `'Users:Allow:ReadWrite'` and `'Users:Deny'` means `'Users:Deny:ReadWrite'`.
 
 ## Data Structures
@@ -1211,10 +1229,13 @@ When your module depends on NamedPipe (via `RequiredModules` in your psd1), the 
 
 ### How It Works
 
-1. `Start-PipeSession` stores a `ModuleToLoad` hashtable (Name + Version) into `$ServerClientParams.$StrModuleToLoad`
-2. By default, `ModuleToLoad` is NamedPipe itself (from `$script:DefaultModuleToLoad`)
+1. `Start-PipeSession` stores a `ModuleToLoad` hashtable (Name, Version, optional Path) into `$ServerClientParams.$StrModuleToLoad`
+2. By default, `ModuleToLoad` is NamedPipe itself, which the server already has: nothing further is imported
 3. Consumer modules override this via the Options parameter
-4. The spawned server imports the specified module - if it's a consumer (e.g. VHD), `RequiredModules` in VHD's psd1 auto-imports NamedPipe first
+4. Before starting the server, the client turns the entry into one full `.psd1` path: the `Path` given, else the loaded module of
+   that name and version, else the first copy of that version on `PSModulePath` (for an elevated server, the first
+   administrator-only copy). The server imports exactly that file. A consumer's
+   `RequiredModules` entry for NamedPipe is satisfied by the copy already loaded, so it must name (or allow) the running version
 
 ### Example: VHD module using NamedPipe
 
@@ -1222,7 +1243,7 @@ When your module depends on NamedPipe (via `RequiredModules` in your psd1), the 
 # VHD.psd1
 @{
     RequiredModules = @(
-        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.18' }
+        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.19' }
     )
 }
 ```
@@ -1237,35 +1258,26 @@ $PipeOptions['ModuleToLoad'] = @{ Name = 'VHD'; Version = $ModuleVersion }
 $Session = Start-PipeSession -MyParameters $MyBoundParameters -Options $PipeOptions
 ```
 
-The spawned server imports VHD by name and version, which auto-imports NamedPipe via RequiredModules. All VHD functions are then available on the server side.
+The client resolves VHD 0.x to its full path and the spawned server imports that file. All VHD functions are then available on the
+server side.
 
-### ModuleToLoad.Path (v0.7+) - modules outside the server's PSModulePath
+### ModuleToLoad.Path (v0.7+) - which copy the server loads
 
-When the module lives somewhere the elevated spawned server process does not have on its
-`$PSModulePath` - e.g. a mapped network drive, or a per-user synced folder (OneDrive / roaming
-profile) - import by name silently fails and PowerShell may autoload an older version of the module
-instead. (Modules deployed to the AllUsers Program Files paths are already on the default
-`$PSModulePath`, so they do not hit this; it applies only when a consumer keeps its module on such
-a drive.)
-
-**Fix:** include the full `.psd1` path in `ModuleToLoad`. The spawned server prefers path-based
-import when `Path` is present and the file exists, falling back to name+version only if not.
+Give `Path` (the module's `.psd1`, or its folder) when the copy to load is not the one a `PSModulePath` search finds: a module on a
+mapped or synced-folder drive, or a second copy of the same version. Passing the path of the module that is calling is always safe.
 
 ```powershell
-# Resolve the loaded module's full .psd1 path on the client side (where the drive IS mapped)
-# then pass it into ModuleToLoad so the elevated server can import by path.
 $Private:mod = Get-Module -Name 'MyModule' | Where-Object { $_.Version -eq $ModuleVersion } | Select-Object -First 1
-$Private:psd1 = if ($Private:mod) { Join-Path $Private:mod.ModuleBase ($Private:mod.Name + '.psd1') } else { $null }
 $PipeOptions['ModuleToLoad'] = @{
     Name    = 'MyModule'
     Version = $ModuleVersion
-    Path    = $Private:psd1      # full path - used by spawned server when PSModulePath lacks the drive
+    Path    = if ($Private:mod) { Join-Path $Private:mod.ModuleBase 'MyModule.psd1' } else { $null }
 }
 ```
 
-If `Path` is `$null` (module not currently loaded on the client), the server falls back to
-name+version import - same behaviour as v0.6.
-
+- `$null` or no `Path`: the client resolves the name and version to a full path itself.
+- A `Path` that is relative or does not exist is an error. There is no fallback to an import by name (changed in 0.19).
+- For an elevated server the folder must also be administrator-only (see "Server code paths").
 ## Complete Example Script
 
 ```powershell
@@ -1294,7 +1306,7 @@ Param (
 
 # Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.8
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
 
 # Define your actions to execute on the server
 function Invoke-MyActions
@@ -1398,15 +1410,43 @@ These are exported and available to consumers:
 | `Invoke-MyCatchAuditTriage` | Interactively review the persisted catch-audit log (elevated, it first imports spilled entries) and remove only the entries you resolve |
 | `Clear-MyCatchAuditLog` / `Clear-MyCatchAuditArchive` | Archive the persisted catch-audit log and start a fresh one / prune old archives |
 
-### Server code paths: "not trusted" rule
+### Server code paths: an elevated server loads only from administrator-only folders
 
-When a session starts an elevated server (`AdminRequired`), the elevated process loads NamedPipe and your module from disk. If a standard user could change those files, they could get their code run elevated. So before the spawn NamedPipe checks the NamedPipe folder and the folder of your module (the `ModuleToLoad.Path`), once per process:
+An elevated server process loads NamedPipe and your module from disk. If a standard user could change those files, they could get
+their code run elevated. So, before the server is started (before any UAC prompt), NamedPipe checks its own folder and your
+module's folder and the PowerShell it is about to start, and the server checks your module's folder again immediately before
+importing it:
 
-- A folder is **trusted** only when it, its immediate subfolders and every folder above it are owned by SYSTEM, Administrators or TrustedInstaller, are not links (junction or symbolic link, judged by reparse tag), and give no other account a write, delete, change-permissions or take-ownership right.
-- A folder that is **missing, relative, empty, a link, or whose permissions cannot be read is NOT trusted.**
-- The deployed copies under the AllUsers Program Files module paths are admin-only and stay silent.
-- For a folder that is not trusted the session still starts, and one warning per process names the number of findings and the first one ("... will load code from a location that is not admin-only ..."). A folder that does not exist gets its own warning ("... a folder that does not exist ...") instead, because that is not a permissions problem. Deploy the modules to Program Files for elevated use.
-
+- A folder passes only when it, every file and folder in it and every folder above it are owned by SYSTEM, Administrators or
+  TrustedInstaller, are not links (junction or symbolic link, judged by reparse tag), and give no other account a write, delete,
+  change-permissions or take-ownership right.
+- Anything missing, relative, empty, a link, or whose permissions cannot be read does not pass.
+- Your module's manifest is read (not run). What it names outside the module folder (`RootModule`, `NestedModules`,
+  `RequiredModules` by path, `ScriptsToProcess`, `TypesToProcess`, `FormatsToProcess`, `RequiredAssemblies`) is checked too: for
+  a script or module file its whole folder, for any other file the file and its folder. A named path that does not exist, and a
+  manifest that is not plain data, are refused.
+- The PowerShell executable and its whole installation folder, including `$PSHOME\Modules`, pass the same rule. A junction or
+  symbolic link in the path is followed first and the real file is started. PowerShell installed for one user or unzipped into a
+  user folder is refused; a Microsoft Store installation may be refused because its folders cannot be read.
+- A module path containing `[` or `]` is refused (`Import-Module` would read it as a wildcard pattern).
+- The deployed copies under the AllUsers Program Files module paths pass. A module in a user profile, a synced folder or a source
+  tree does not.
+- **0.19: a folder that does not pass is refused** ("NamedPipe: refusing to start an elevated server ..."); 0.18 warned and
+  started. The override for development or a synced folder is `-Options @{ AllowUntrustedModulePath = $true }`, which warns.
+  Do not use it for anything that runs unattended or on a shared machine.
+- The elevated process also checks NamedPipe's own folder before it loads any NamedPipe code (the same rule, applied with plain
+  .NET calls, so a function in the session named like `Get-Acl` cannot change the result), and refuses with "its own folder is
+  not admin-only" unless the override is set. The script that does this is already running when it checks, so the check covers
+  what is loaded after it.
+- The elevated server also drops every entry of its `PSModulePath` that does not pass this rule, so a module installed for the
+  current user is not found there: install what your requests need for all users. The four standard module folders are judged as
+  folders only; any other entry must pass with everything in it.
+- PowerShell 7 puts the current user's module folder back whenever a runspace is opened. The server removes it again after opening
+  its own and before and after every request (so a request's own change to `PSModulePath` does not last). Inside one request, a
+  job, `Start-ThreadJob`, `ForEach-Object -Parallel` or new runspace still has that folder, and so does the rest of that request:
+  there, load modules by full path or set `$env:PSModulePath` again first.
+- Code is not analysed: what a module dot-sources or starts by a path built at run time is not followed.
+- The checks run once, when the server starts, and add about a second to it.
 ### Internal Functions (Not Exported)
 These are used internally by the module and are not available to consumers:
 
@@ -1429,7 +1469,7 @@ Set `$env:NAMEDPIPE_EXPORT_ALL = '1'` before importing the module to bypass the 
 
 ```powershell
 $env:NAMEDPIPE_EXPORT_ALL = '1'
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.18   # all functions now available
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.19   # all functions now available
 $env:NAMEDPIPE_EXPORT_ALL = $null                           # clear before importing normally
 ```
 
@@ -1486,8 +1526,19 @@ normal case. If a specific environment's link is unusually slow BETWEEN chunks o
 transfer (not the initial wait), increase `ChunkReadTimeout` (milliseconds, default 30000).
 
 ### "Module not found" in server process
-**Cause**: Module not installed in the PSModulePath.
-**Solution**: Ensure the module is deployed to a location in `$env:PSModulePath`. The server process loads the module by name and version.
+**Cause**: The `ModuleToLoad` entry cannot be resolved, or a request needs a module the server cannot find. An elevated server only
+searches administrator-only folders.
+**Solution**: Install the module for all users, or give its `.psd1` in `ModuleToLoad.Path`.
+
+### "NamedPipe: refusing to start an elevated server ..." (v0.19+)
+**Cause**: The NamedPipe folder, your module's folder (or something its manifest names) or the PowerShell installation is not
+administrator-only; the message names the first finding.
+**Solution**: Install the modules and PowerShell for all users, under Program Files. For development or a synced folder only, pass
+`AllowUntrustedModulePath = $true`.
+
+### "... over the MaxMessageSize limit ..." or "Pipe line rejected ..." (v0.19+)
+**Cause**: A request or result is larger than `MaxMessageSize`, or a peer sent an over-long line.
+**Solution**: Return less (select the properties you need), lower `Depth`, or raise `MaxMessageSize` when you start the session.
 
 ### OutOfMemoryException
 **Cause**: Serialization depth too high for complex/recursive objects.
@@ -1507,12 +1558,10 @@ function call opens a new server instead of reusing the existing one.
 **Solution**: Change `$Session = New-VHDPipeSession` to `$Script:Session = New-VHDPipeSession`
 in the calling script. See the "Sharing a Session Across Multiple Calls" section.
 
-### "Module not found" or wrong module version in the elevated server
-**Cause**: The consumer module is installed on a network or synced-folder drive (e.g. `X:\`) that
-is not mapped in the elevated spawned process's `$PSModulePath`. Import by name silently fails
-and PowerShell may autoload an older version of the same module.
-**Solution**: Pass the full `.psd1` path in `ModuleToLoad.Path` (resolved on the client side
-where the drive is mapped). See the "ModuleToLoad.Path" section under Consumer Module Import.
+### Module on a mapped drive is not found by the elevated server
+**Cause**: A drive mapped for your account is not mapped in the elevated process.
+**Solution**: Install the module under Program Files. For development only, use a UNC path in `ModuleToLoad.Path` together with
+`AllowUntrustedModulePath`.
 
 ### "Pipe frame rejected ..." or "Receive-Data: ... frame id ..." (v0.17+)
 **Cause**: A line on the data pipe failed the integrity check (see "What's New in v0.17"). Most often the client window

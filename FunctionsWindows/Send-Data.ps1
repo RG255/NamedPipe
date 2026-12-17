@@ -124,6 +124,24 @@
 			Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') DEBUG Send-Data: Serialized, type=$($serialized.GetType().Name), length=$($serialized.Length)" -ForegroundColor Yellow
 		}
 
+		# The peer refuses a message over MaxMessageSize, so it is not sent. A client gets the error back and keeps its
+		# session; a server answers with the error in place of the result, so the client is not left waiting.
+		$Private:MaxSize = [int]$PipeInfo.$StrMaxMessageSize
+		If ($Private:MaxSize -le 0) { $Private:MaxSize = $DefaultMaxMessageSize }
+		$Private:Length = If ($serialized -is [array]) { [long]$serialized[0].TotalLength } Else { [long]([string]$serialized).Length }
+		If ($Private:Length -gt $Private:MaxSize)
+		{
+			$Private:TooBig = 'Send-Data: the message is {0} characters, over the MaxMessageSize limit of {1}. It was not sent.' -f $Private:Length, $Private:MaxSize
+			$DataObject.$StrError = $Private:TooBig
+			If ($DataObject.$StrServerPID -ne $PID) { Return $DataObject }
+			$DataObject.$StrResult = $Null
+			$DataObject.$StrLastRequest = $Null
+			$DataObject.$StrLastParameters = $Null
+			$DataObject.$StrLastData = $Null
+			If ($DataObject.$StrProgressInfo) { $DataObject.$StrProgressInfo = $Private:TooBig }
+			$serialized = ConvertTo-Serial -Object $DataObject -ChunkSize $PipeInfo.$StrChunkSize -Depth $PipeInfo.$StrDepth -Encoding Utf8
+		}
+
 		# Warning if serialized data is suspiciously small (may indicate truncation)
 		if ($serialized -is [string] -and $serialized.Length -lt 100 -and $DataObject.Keys.Count -gt 3)
 		{

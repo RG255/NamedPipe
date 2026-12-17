@@ -94,9 +94,9 @@
 		$WriteTask = $HWriter.WriteLineAsync("PING:$Nonce")
 		If (-not $WriteTask.Wait($TimeoutMs)) { return $false }
 		# The reply wait is bounded by TimeoutMs too: a peer that connects and stays silent must not hang the caller.
-		$ReadTask = $HReader.ReadLineAsync()
-		If (-not $ReadTask.Wait($TimeoutMs)) { return $false }
-		$ReadTask.Result -eq "PONG:$Nonce"
+		$Read = Read-PipeLine -Reader $HReader -MaxLength $HealthLineLimit -TimeoutMs $TimeoutMs
+		If (-not $Read.Completed) { return $false }
+		$Read.Line -eq "PONG:$Nonce"
 	}
 	catch
 	{$false}

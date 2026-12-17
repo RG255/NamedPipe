@@ -207,6 +207,11 @@ $script:FunctionExportTable = @{
 	'Get-MyAclFinding'                = $false
 	'Get-MyPathAclFinding'            = $false
 	'Test-MyAdminOnlyPath'            = $false
+	'Read-PipeLine'                   = $false
+	'Resolve-PipeServerModule'        = $false
+	'Select-PipeTrustedModulePath'    = $false
+	'Get-PipeManifestReference'       = $false
+	'Resolve-PipeServerExecutable'    = $false
 }
 
 $script:DefaultModuleToLoad = @{

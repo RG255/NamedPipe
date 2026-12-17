@@ -2,12 +2,14 @@
 {
 	<#
 		.SYNOPSIS
-		Validates that an access identifier string references a valid local user or group.
+		Validates that an access identifier string names an account Windows can resolve.
 
 		.DESCRIPTION
 		Parses access identifier strings in the format 'Identity:AllowOrDeny:AccessRight'
 		and validates each component:
-		- Identity must be an existing local user or group (supports DOMAIN\User format)
+		- Identity must resolve to a SID, using the whole name: a local user or group, DOMAIN\User, BUILTIN\ and
+		  well-known accounts (for example Everyone or NT AUTHORITY\SYSTEM). A name that cannot be resolved (unknown
+		  account, unreachable domain) is rejected. The '.\User' form is not accepted.
 		- Access mode must be 'Allow' or 'Deny'
 		- Access right must be 'ReadWrite'
 
@@ -72,30 +74,20 @@
 		{$ID = @($ID[0], $ID[1], 'ReadWrite')}
 		$Private:Text | Write-Verbose
 		$ID | Write-Verbose
-		if ($ID[0] -like '*\*')
-		{$IDu = $ID[0] -split '\\' | Select-Object -Last 1}
-		else
-		{$IDu = $ID[0]}
-
-		if ([string]::IsNullOrWhiteSpace($IDu))
+		if ([string]::IsNullOrWhiteSpace(($ID[0] -split '\\' | Select-Object -Last 1)))
 		{
 			throw "Identity cannot be empty or whitespace"
 		}
 
 		$ID[0] | Write-Verbose
+		# The FULL name is resolved to a SID, the same lookup Set-PipeSecurity makes, so what is checked is what gets the
+		# access. Dropping the domain would accept a domain account on the strength of a local one of the same name.
 		Try
-		{$Null = Get-LocalUser -Name $IDu -ErrorAction Stop}
-		Catch [Microsoft.PowerShell.Commands.UserNotFoundException]
+		{$Null = [System.Security.Principal.NTAccount]::new($ID[0]).Translate([System.Security.Principal.SecurityIdentifier])}
+		Catch
 		{
-			If ($Global:error.count -gt 0)
-			{$Global:Error.RemoveAt(0)}
-			Try
-			{$Null = Get-LocalGroup -Name $IDu -ErrorAction Stop}
-			catch [Microsoft.PowerShell.Commands.GroupNotFoundException]
-			{
-				$Msg = 'Invalid user or group specified: [{0}]' -f $ID[0]
-				Throw $Msg
-			}
+			$Msg = 'Invalid user or group specified: [{0}]' -f $ID[0]
+			Throw $Msg
 		}
 		If ($ID[2] -inotmatch '^ReadWrite$')
 		{

@@ -1,5 +1,80 @@
 # NamedPipe Changelog
 
+## Version 0.19 - 2026-12-16 (supersedes 0.18)
+
+Theme: what an elevated server may load, which account a pipe is granted to, and how much a peer can make the other end buffer.
+
+### Changed (check these before moving a script to 0.19)
+
+- **An elevated server refuses code a standard user could change.** Before the server process is started (so before any UAC
+  prompt), the NamedPipe folder and the consumer module's folder, every file and folder in them, and every folder above them must
+  be owned by and writable only by SYSTEM, Administrators or TrustedInstaller; anything missing, linked or unreadable counts as
+  not safe. What a module manifest names outside its folder (nested modules, scripts, assemblies, type and format files) is
+  checked too, and a named file that does not exist or a manifest that cannot be read as data is refused. 0.18 only warned.
+  Install modules under the all-users Program Files module path. For a development or synced folder only, pass
+  `-Options @{ AllowUntrustedModulePath = $true }` (a real `$true`); it warns instead.
+- **The elevated process checks NamedPipe's own folder itself, before it loads any of NamedPipe's code.** The server's bootstrap
+  judges the folder it was started from (every file and folder in it, and every folder above it, no links) with plain .NET calls
+  only, so a function named like a cmdlet (for example `Get-Acl` or `Get-ChildItem`) defined in the session cannot change the
+  verdict; it no longer relies on the client's check. It refuses when anything is owned or writable by a non-administrator, and
+  the override passes `-AllowUntrustedModulePath` on the spawn command line (the serialised parameters can only be read with the
+  module) and warns. The consumer folder is judged by the same .NET check as well as by the module check. This bootstrap script
+  is already running when it checks, so the check protects what is loaded after it (the module code and the consumer), not the
+  script file itself. The .NET check does not subtract a Deny entry of the same account (the module check does), so it is
+  stricter; the module check's reading of manifest references outside the folder is unchanged.
+- **The PowerShell that is started elevated is checked the same way**, with its whole installation folder (including
+  `$PSHOME\Modules`). Junctions and symbolic links in its path are followed first and the real file is the one started. A
+  per-user or unzipped-to-a-user-folder PowerShell is refused. A Microsoft Store installation may be refused too, as its folders
+  cannot be read by a standard user.
+- **The consumer module is loaded by full path, never by name.** `ModuleToLoad` is resolved in the client (the `Path` given, else
+  the loaded module of that name and version, else the first copy on `PSModulePath`), and the server imports exactly that file
+  after checking its folder again. A missing or relative `Path` is now an error; the fallback to name and version is gone.
+- **NamedPipe is not imported a second time.** The server uses the copy its script belongs to, which is always the client's. A
+  `ModuleToLoad` naming another NamedPipe version or copy, or a consumer whose manifest requires another NamedPipe version, is
+  refused.
+- **An elevated server's `PSModulePath` keeps only administrator-only folders**, so modules installed for the current user are no
+  longer found or auto-loaded inside it (not applied with the override). A folder other than the four standard PowerShell module
+  folders is kept only if everything inside it passes as well. PowerShell 7 puts the current user's module folder back whenever a
+  runspace is opened, so the server removes it again after opening its own and before and after every request; a change a request
+  makes to `PSModulePath` therefore does not last beyond that request.
+- **For an elevated server a consumer given by name and version resolves to the first administrator-only copy** on
+  `PSModulePath`, when the module is not already loaded in the client.
+- **A module path containing `[` or `]` is refused**, because `Import-Module` reads it as a wildcard pattern and can load a
+  different file.
+- **Access identities are checked by their full name.** `AccessIdentifier` / `-AccessList` entries are resolved to a SID, the same
+  lookup that grants the access; 0.18 dropped the domain and checked for a local account of that name. An unknown domain or name
+  is rejected.
+- **Pipe lines and messages have a size limit.** New option `MaxMessageSize` (characters of one serialized message, default
+  268,435,456). A client does not send a larger request and keeps its session; a server answers with an error in place of a larger
+  result; a peer that sends more anyway is rejected and disconnected. Chunked transfers are also limited to 262,144 chunks and to
+  what they declare. The first line of a connection, read before authentication, is limited to 256 characters and health-pipe
+  lines to 1,024.
+
+### Added
+
+- `Tests\Audit019.Tests.ps1`, `Tests\Audit019Paths.Tests.ps1`, and `Tests\Test-ElevatedCodePath.ps1` (a live check run by hand).
+
+### Internal tidy-up
+
+- Lint: functions that only create or change this session's own objects carry a suppression note saying why they take no
+  `-WhatIf`. The internal `Set-WindowParameters` (in the vendored `Set-Window.ps1`) is now `Set-WindowParameter`, and the test
+  helper `Invoke-RequiredActions` is now `Invoke-RequiredAction`. No exported name or parameter changed.
+
+### Not changed
+
+- `RequestPolicy` is still opt-in. Without a policy, or with `Mode = 'Audit'`, the server runs whatever the authenticated client
+  sends.
+
+### Limits of the checks
+
+- Code is not analysed: a module that dot-sources, imports or starts something by a path built at run time is not followed there.
+- The four standard module folders on `PSModulePath` are judged as folders only, not module by module.
+- A job, `Start-ThreadJob`, `ForEach-Object -Parallel` or new runspace made by a request has the current user's module folder on
+  its `PSModulePath` in PowerShell 7, and so does the rest of that request afterwards. In such code, load modules by full path or
+  set `$env:PSModulePath` again first.
+- The checks run once, when the server starts; they assume that only an administrator can change what passed.
+- Starting an elevated server takes longer, typically by about a second.
+
 ## Version 0.18 - 2026-11-11 (supersedes 0.17)
 
 Theme: tighter session set-up - who a pipe client or server will talk to is now checked, and the frame carries a direction.

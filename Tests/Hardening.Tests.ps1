@@ -2,7 +2,7 @@
 <#
     .SYNOPSIS
     Pester tests for the 0.17 hardening and correctness fixes (health pipe, parameter handling, access identifiers,
-    chunk buffer, redaction, trusted-path warning).
+    chunk buffer, redaction, trusted-path refusal).
 
     .DESCRIPTION
     Imports the SOURCE tree of this version. Tests that drive a failure path mock Write-MyCatchAudit so nothing is
@@ -251,47 +251,60 @@ Describe 'Test-ServerCodePathTrusted (shared admin-only check)' {
 	}
 	It 'returns nothing when the shared check finds nothing (injected admin-only result)' {
 		Mock Get-MyPathAclFinding { @() } -ModuleName NamedPipe
-		@(& (Get-Module NamedPipe) $Script:Trust 'C:\Program Files\PowerShell\Modules\NamedPipe\0.18').Count | Should -Be 0
+		@(& (Get-Module NamedPipe) $Script:Trust 'C:\Program Files\PowerShell\Modules\NamedPipe\0.19').Count | Should -Be 0
 	}
 }
 
-Describe 'Start-PipeServerOrClient reports an untrusted server code path' {
+Describe 'Start-PipeServerOrClient refuses an untrusted server code path for an elevated server' {
 	BeforeAll {
-		Mock Start-Process { [pscustomobject]@{ Id = 4243 } } -ModuleName NamedPipe
+		# Never a real process: a refusal test must not be able to reach a UAC prompt.
+		Mock Start-Process { throw 'test: Start-Process must not be reached' } -ModuleName NamedPipe
 		Mock Write-Warning { $global:NPTrustWarnings += @([string]$Message) } -ModuleName NamedPipe
 		$Script:Spawn = {
 			param($Parameters)
-			$Script:ServerCodePathWarned = $false
 			$Scp = Set-ObjectParameterSet -Server -Dataset $StrServerClientParams -MyParameters ([pscustomobject]$Parameters)
 			$null = Start-PipeServerOrClient -SerialData (ConvertTo-Serial -Object $Scp)
 		}
+		$Script:Elevated = InModuleScope NamedPipe { [bool]$Administrator }
 	}
 	BeforeEach { $global:NPTrustWarnings = @() }
 	AfterAll { Remove-Variable -Name NPTrustWarnings -Scope Global -ErrorAction SilentlyContinue }
 
-	It 'stays silent for an admin-only (deployed) location and still starts the server' {
-		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
-		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+	It 'starts the server without a warning for an admin-only location' {
+		if ($Script:Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
 		Mock Test-ServerCodePathTrusted { } -ModuleName NamedPipe
+		Mock Start-Process { [pscustomobject]@{ Id = 4243 } } -ModuleName NamedPipe
 		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
-		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only|does not exist' }).Count | Should -Be 0
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'AllowUntrustedModulePath' }).Count | Should -Be 0
 		Should -Invoke Start-Process -ModuleName NamedPipe -Times 1 -Exactly -Scope It
 	}
-	It 'warns once, and still starts the server, for a real finding' {
-		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
-		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+	It 'refuses, before any process is started, for a real finding' {
+		if ($Script:Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
 		Mock Test-ServerCodePathTrusted { 'X:\folder: S-1-5-32-545 may write (Modify)' } -ModuleName NamedPipe
-		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
-		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only' }).Count | Should -Be 1
+		{ & (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true } } | Should -Throw '*not admin-only or cannot be verified*X:\folder*'
+		Should -Invoke Start-Process -ModuleName NamedPipe -Times 0 -Exactly -Scope It
+	}
+	It 'refuses a folder that cannot be checked' {
+		if ($Script:Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { 'X:\gone: the path does not exist' } -ModuleName NamedPipe
+		{ & (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true } } | Should -Throw '*does not exist*'
+		Should -Invoke Start-Process -ModuleName NamedPipe -Times 0 -Exactly -Scope It
+	}
+	It 'warns and starts the server when AllowUntrustedModulePath is $true' {
+		if ($Script:Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { 'X:\folder: S-1-5-32-545 may write (Modify)' } -ModuleName NamedPipe
+		Mock Start-Process { [pscustomobject]@{ Id = 4243 } } -ModuleName NamedPipe
+		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true; AllowUntrustedModulePath = $true }
+		# One warning for the module folders and one for the PowerShell installation.
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'AllowUntrustedModulePath is set.*loads code' }).Count | Should -Be 1
+		@($global:NPTrustWarnings | Where-Object { $_ -match 'AllowUntrustedModulePath is set.*starts a PowerShell' }).Count | Should -Be 1
 		Should -Invoke Start-Process -ModuleName NamedPipe -Times 1 -Exactly -Scope It
 	}
-	It 'says the folder does not exist, not that it is not admin-only, for a missing path' {
-		$Elevated = InModuleScope NamedPipe { [bool]$Administrator }
-		if ($Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
-		Mock Test-ServerCodePathTrusted { 'X:\gone: the path does not exist' } -ModuleName NamedPipe
-		& (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true }
-		@($global:NPTrustWarnings | Where-Object { $_ -match 'does not exist' }).Count | Should -Be 1
-		@($global:NPTrustWarnings | Where-Object { $_ -match 'not admin-only' }).Count | Should -Be 0
+	It 'does not take a string for the override' {
+		if ($Script:Elevated) { Set-ItResult -Skipped -Because 'this test process is already elevated, so no RunAs spawn is taken'; return }
+		Mock Test-ServerCodePathTrusted { 'X:\folder: S-1-5-32-545 may write (Modify)' } -ModuleName NamedPipe
+		{ & (Get-Module NamedPipe) $Script:Spawn @{ AdminRequired = $true; AllowUntrustedModulePath = 'false' } } | Should -Throw '*not admin-only*'
+		Should -Invoke Start-Process -ModuleName NamedPipe -Times 0 -Exactly -Scope It
 	}
 }
 
@@ -390,7 +403,7 @@ Describe 'Health pipe on a live server' -Tag 'Integration' {
 		$Script:Live = $false
 		try
 		{
-			$Mtl = @{ Name = 'NamedPipe'; Version = '0.18'; Path = $Script:Manifest }
+			$Mtl = @{ Name = 'NamedPipe'; Version = '0.19'; Path = $Script:Manifest }
 			$Session = Start-PipeSession -MyParameters ([ordered]@{}) -Options @{ WindowStyle = 'Minimized'; ModuleToLoad = $Mtl }
 			$Script:Srp = $Session.SendRequestParams
 			$Script:Pi = $Session.ServerClientParams.PipeInfo

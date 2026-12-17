@@ -62,6 +62,7 @@ public static class LowILLauncher {
 "@
 
 function New-ModuleLabeledPipe {
+	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper that creates a throwaway pipe.')]
 	param([string]$Name)
 	$mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 	$ps = [System.IO.Pipes.PipeSecurity]::new()
