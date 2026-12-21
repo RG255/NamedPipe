@@ -1,4 +1,4 @@
-﻿# NamedPipe
+# NamedPipe
 
 A PowerShell module providing persistent Inter-Process Communication (IPC) between
 PowerShell processes using Windows Named Pipes. Allows a non-elevated client to dispatch
@@ -16,12 +16,23 @@ for each operation.
 | `Get-PipeRequestStatus` | Ask the server whether it is idle or busy (works from another runspace) |
 | `Stop-PipeRequest` | Cancel the running request; the session stays open |
 | `Stop-PipeServer` | Terminate the server process (last resort for a request that cannot be cancelled) |
+| `Enable-PipeRequestLearning` | Administrator: let the next elevated server record the command and function names a consumer sends (time-bounded) |
+| `Get-PipeRequestCommand` | Scan a consumer's scripts for the commands and functions they send, to build a request policy |
+| `Resolve-PipeMaxMessageSize` | Read a `MaxMessageSize` value from a consumer's administrator-only options file |
+
+From 0.20 the elevated server reads a request policy (`RequestPolicy.psd1`) from the consumer module's own folder, refuses a built-in
+never-allow list, and accepts function-call requests (`Send-Request -Type FunctionCall`) that carry only a function name and data.
+See "Writing a request policy for your own module" in the user guide.
+
+**Security.** Enforcing a request policy is the consumer's responsibility. No `RequestPolicy.psd1` means the elevated server runs whatever the client sends; `Mode = 'Audit'` only logs (4514); only `Mode = 'Enforce'` in an administrator-only policy file refuses (4515). Ship Enforce, and move from Audit once the log shows no 4514. NamedPipe cannot enforce a policy for a consumer that ships none or ships Audit.
+
+From 0.21 the policy file may also name `CoConsumers` (other module names): one elevated session then serves the primary module and those modules, each only under its own `RequestPolicy.psd1`; a name that is not installed is skipped.
 
 Every line on the pipe is an authenticated, integrity-checked frame that also carries its direction (0.17, 0.18), the client checks
 which process serves the pipe before it sends the session nonce (0.18), and a request that hangs can be cancelled or its
 server killed from a non-elevated caller (0.16). A request policy can be run in a non-blocking Audit mode first (0.18). From 0.19 an
 elevated server only loads code from administrator-only folders, so install the module (and your own) as below before using
-`AdminRequired`. A request policy is opt-in: without one, or in Audit mode, the server runs whatever the authenticated client sends.
+`AdminRequired`. A request policy is opt-in: without a `RequestPolicy.psd1` (0.20) or session policy, or in Audit mode, the server runs whatever the authenticated client sends.
 See the user guide's "What's New" sections.
 
 ## Requirements
@@ -37,15 +48,15 @@ write to, which matters because this module can start elevated processes):
 
 ```powershell
 # PowerShell 7
-git clone https://github.com/RG255/NamedPipe "C:\Program Files\PowerShell\Modules\NamedPipe\0.19"
+git clone https://github.com/RG255/NamedPipe "C:\Program Files\PowerShell\Modules\NamedPipe\0.21"
 # Windows PowerShell 5.1
-git clone https://github.com/RG255/NamedPipe "C:\Program Files\WindowsPowerShell\Modules\NamedPipe\0.19"
+git clone https://github.com/RG255/NamedPipe "C:\Program Files\WindowsPowerShell\Modules\NamedPipe\0.21"
 ```
 
 Then import:
 
 ```powershell
-Import-Module NamedPipe -RequiredVersion 0.19
+Import-Module NamedPipe -RequiredVersion 0.21
 ```
 
 ## Tests

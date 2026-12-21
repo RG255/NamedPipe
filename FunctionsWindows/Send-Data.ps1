@@ -219,6 +219,7 @@
 	}
 	catch
 	{
+		Write-MyCatchAudit -Source 'Send-Data: sending the request failed (the error is returned to the caller in .Error)' -ErrorRecord $_
 		$DataObject.$StrError = NamedPipe\Get-MyError -Return
 		$DataObject
 	}

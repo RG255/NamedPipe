@@ -40,7 +40,13 @@
 		  literals or plain variables. Sub-expressions $(...), arithmetic and format arguments remain
 		  blocked either way; the flag only relaxes variable interpolation inside double-quoted strings.
 
-		A Mode key ('Audit') may also be present; it is read by Get-SBResult, not here, and does not change this function's verdict.
+		A Mode key ('Audit' or 'Enforce') may also be present; it is read by Get-SBResult, not here, and does not change this function's verdict.
+
+		Before AllowedCommands is consulted, every command is checked against the built-in never-allow list (Get-PipeNeverAllowedCommand:
+		Invoke-Expression, Add-Type, Invoke-Command, Start-Job, Start-ThreadJob, Import-Module, the shell hosts and their aliases). The
+		leaf of a path or module-qualified name and the target of a session alias count, and -EncodedCommand (and its abbreviations) on any
+		command is refused. A policy cannot remove an entry. Member and type expressions are refused by node type, which covers
+		[type]::Method(), $x.Method(), $ExecutionContext.InvokeCommand and [scriptblock]::Create; there is no safe list.
 
 		.OUTPUTS
 		PSCustomObject with:
@@ -81,6 +87,46 @@
 
 		$Private:Text = [String]$Node.Extent.Text -replace '\s+', ' '
 		If ($Private:Text.Length -gt 60) { $Private:Text.Substring(0, 57) + '...' } Else { $Private:Text }
+	}
+
+	# The built-in never-allow list; the same names are held in Get-PipeNeverAllowedCommand. A copy is kept here so this function
+	# still works when it is dot-sourced on its own (the unit tests do that).
+	$NeverSet = New-Object 'System.Collections.Generic.HashSet[String]' ([StringComparer]::OrdinalIgnoreCase)
+	$Private:NeverNames = @()
+	If (Get-Command -Name Get-PipeNeverAllowedCommand -ErrorAction SilentlyContinue) { $Private:NeverNames = @(Get-PipeNeverAllowedCommand) }
+	If ($Private:NeverNames.Count -eq 0)
+	{ $Private:NeverNames = @('invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'sajb', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe') }
+	ForEach ($Private:N in $Private:NeverNames) { $null = $NeverSet.Add([String]$Private:N) }
+
+	# Nested: true when a command name, its leaf (path or module qualifier removed) or an alias target is on the never-allow list.
+	# Traced with -Option 5, 6 or 7 only: runs once per command.
+	Function Test-NeverAllowedName
+	{
+		Param ([String]$Name)
+
+		If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
+		Try
+		{
+			$Private:Cur = $Name
+			For ($Private:Hop = 0; $Private:Hop -lt 6; $Private:Hop++)
+			{
+				$Private:Leaf = $Private:Cur
+				If ($Private:Leaf -match '[\\/]') { $Private:Leaf = [System.IO.Path]::GetFileName($Private:Leaf.Replace('/', '\')) }
+				If ($NeverSet.Contains($Private:Leaf)) { Return $true }
+				# A session alias may point at a listed command; only aliases are looked at, so nothing is auto-loaded.
+				$Private:Alias = $ExecutionContext.SessionState.InvokeCommand.GetCommand($Private:Leaf, [System.Management.Automation.CommandTypes]::Alias)
+				If (-not $Private:Alias -or -not $Private:Alias.Definition) { Return $false }
+				$Private:Cur = [String]$Private:Alias.Definition
+			}
+			# An alias chain this long is treated as hostile.
+			Return $true
+		}
+		Catch
+		{
+			# Fail closed: a name that cannot be judged is refused.
+			Return $true
+		}
 	}
 
 	# --- resolve policy (default-deny defaults) ---
@@ -149,10 +195,24 @@
 					$Private:Reasons.Add(('dynamic/computed command name: {0}' -f (Get-RequestExtentSnippet $Private:Node)))
 					Break
 				}
+				# The never-allow list comes first and does not depend on AllowedCommands: the leaf of a path or module-qualified name
+				# is judged, and so is what a session alias resolves to.
+				If (Test-NeverAllowedName $Private:CmdName)
+				{
+					$Private:Reasons.Add(('command never allowed: ''{0}''' -f $Private:CmdName))
+					Break
+				}
 				If (-not $Private:AllowedSet.Contains($Private:CmdName))
 				{
 					$Private:Reasons.Add(('command not allowed: ''{0}''' -f $Private:CmdName))
 				}
+			}
+			'CommandParameterAst'
+			{
+				# -EncodedCommand and its abbreviations hand a shell a hidden script, whatever command carries them.
+				$Private:ParamName = ([String]$Private:Node.ParameterName).ToLowerInvariant()
+				If ($Private:ParamName -eq 'ec' -or ($Private:ParamName.Length -ge 2 -and 'encodedcommand'.StartsWith($Private:ParamName)))
+				{ $Private:Reasons.Add(('encoded command parameter ''-{0}'' is never allowed' -f $Private:Node.ParameterName)) }
 			}
 			'ExpandableStringExpressionAst'
 			{

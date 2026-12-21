@@ -14,6 +14,11 @@
 		PSCustomObject (the last three are converted via ConvertTo-ParameterSet with injection-resistant
 		escaping). Any other type fails the request with an "Unsupported Parameters type" error.
 
+		A FunctionCall request is resolved by Resolve-PipeFunctionCall among the consumer module's
+		exported functions and invoked by splatting; no script text is parsed. The request policy
+		(server-side RequestPolicy.psd1, tightened by any client policy) is applied to script-text
+		requests, and learn mode records the command or function names it sees.
+
 		Request policy: when the session has a RequestPolicy, each request is checked against it before it runs and a request the
 		policy rejects is not executed. With the optional key Mode = 'Audit' in the policy hashtable the check still runs but nothing is
 		blocked: a rejected request runs unchanged and one Warning entry (Application log, source NamedPipe, event id 4514) records the
@@ -97,7 +102,33 @@
 			'DataObject'
 			{$Private:Request = $DataObject.$StrRequest}
 		}
-		if ($DataObject.$StrParameters)
+		$Private:ReqPolicy = $ServerClientParams.$StrRequestPolicy
+		$Private:IsFn = ($PsCmdlet.ParameterSetName -eq 'DataObject' -and [String]$DataObject.$StrType -eq $StrFunctionCall)
+		If ($Private:IsFn)
+		{
+			# 0.20 function-call request: the request text is only a NAME and the parameters are data. The name is looked up among the
+			# functions the consumer module exports; that function object is invoked with the data splatted, so nothing is parsed.
+			$Private:Fn = Resolve-PipeFunctionCall -Name ([String]$Private:Request) -Parameters $DataObject.$StrParameters -Data $DataObject.$StrData -Policy $Private:ReqPolicy
+			If (-not $Private:Fn.Allowed)
+			{
+				$Private:FnLabel = ([String]$Private:Request -replace '[^\w\.\-]', '?')
+				$Private:FnText = 'NamedPipe request policy (PID {0}, request {1}): function call ''{2}'' refused. Reason: {3}' -f $PID, ([int]$ServerClientParams.$StrPipeInfo.$StrFrameId), $Private:FnLabel, $Private:Fn.Reason
+				$null = Write-PipePolicyEvent -Kind Refused -Text $Private:FnText
+				If ($Private:Fn.Refused) { $DataObject.$StrError = ('Request blocked by pipe request policy: {0}' -f $Private:Fn.Reason) }
+				Else { $DataObject.$StrError = ('Function call refused: {0}' -f $Private:Fn.Reason) }
+				$ErrorActionPreference = $Private:ErrorActionPreferenceSave
+				Return $DataObject
+			}
+			If ($Private:Fn.AuditOnly)
+			{
+				$null = Write-PipePolicyEvent -Kind Audit -Text ('NamedPipe request policy AUDIT (PID {0}, request {1}): would have blocked, request allowed to run. Function call ''{2}''. Reason: {3}' -f $PID, ([int]$ServerClientParams.$StrPipeInfo.$StrFrameId), ([String]$Private:Request -replace '[^\w\.\-]', '?'), $Private:Fn.Reason)
+			}
+			# Plain locals on purpose: GetNewClosure() captures only those, and the values stay out of the script text.
+			$FunctionToCall = $Private:Fn.Command
+			$FunctionSplat = $Private:Fn.Splat
+			$Private:SB = { & $FunctionToCall @FunctionSplat }.GetNewClosure()
+		}
+		ElseIf ($DataObject.$StrParameters)
 		{
 			# Create the scriptblock with properly escaped parameters
 			$Private:ParamKind = 'unsupported'
@@ -198,10 +229,12 @@
 		# default-deny AST allowlist BEFORE it runs. Validate $Private:SB.ToString() - the exact source
 		# that InvokeReturnAsIs will execute (command + escaped params). No policy = unchanged behaviour.
 		# See PIPE-INJECTION-HARDENING-PLAN.md and Test-RequestPolicy.
-		$Private:ReqPolicy = $ServerClientParams.$StrRequestPolicy
-		If ($Private:ReqPolicy)
+		If ($Private:ReqPolicy -and -not $Private:IsFn)
 		{
 			$Private:PolicyResult = Test-RequestPolicy -Request ($Private:SB.ToString()) -Policy $Private:ReqPolicy
+			# 0.20: a policy that requires function-call requests refuses script text whatever it says.
+			If ([bool]$Private:ReqPolicy['RequireFunctionCalls'])
+			{ $Private:PolicyResult = [PSCustomObject]@{ Allowed = $false; Reason = 'script-text request refused: this policy requires function-call requests' } }
 			If (-not $Private:PolicyResult.Allowed -and [string]$Private:ReqPolicy['Mode'] -eq 'Audit')
 			{
 				# Audit mode (0.18): record what the policy would have blocked and run the request unchanged.
@@ -209,10 +242,19 @@
 			}
 			ElseIf (-not $Private:PolicyResult.Allowed)
 			{
+				# 0.20: every refusal is recorded (Application log, id 4515): command name and reason categories, never arguments.
+				$Private:Summary = Format-PipePolicyReason -Reason $Private:PolicyResult.Reason -Request $Private:SB.ToString()
+				$null = Write-PipePolicyEvent -Kind Refused -Text ('NamedPipe request policy ENFORCE (PID {0}, request {1}): request refused. First command: {2}. Reasons: {3}' -f $PID, ([int]$ServerClientParams.$StrPipeInfo.$StrFrameId), $Private:Summary.Command, $Private:Summary.Reasons)
 				$DataObject.$StrError = ('Request blocked by pipe request policy: {0}' -f $Private:PolicyResult.Reason)
 				$ErrorActionPreference = $Private:ErrorActionPreferenceSave
 				Return $DataObject
 			}
+		}
+		# 0.20 learn mode (administrator-started): record command or function names; never blocks anything.
+		If ($null -ne $Script:PipeLearnState)
+		{
+			If ($Private:IsFn) { Add-PipeLearnedRequest -FunctionName ([String]$Private:Request) }
+			Else { Add-PipeLearnedRequest -Request $Private:SB.ToString() }
 		}
 
 		If ($ServerClientParams.$StrInfoDisplay -band $InfoDisplayBitVerbose)
@@ -229,6 +271,8 @@
 			(2 -band ($env:MyFunctionTraceEnabled -as [Int])))
 		{
 			$Private:DisplayStr = $Private:SB.ToString()
+			# A function-call request shows its name only; its parameter values are never put into text.
+			If ($Private:IsFn) { $Private:DisplayStr = 'FunctionCall {0}' -f ([String]$Private:Request -replace '[^\w\.\-]', '?') }
 			$Private:RedactCfg  = $ServerClientParams.$StrRedactPattern
 
 			# Bit 1 (built-in generic redaction), 0.15: replaced the earlier blind "40+ char

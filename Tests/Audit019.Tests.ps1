@@ -33,11 +33,17 @@ BeforeAll {
 	$Script:Root = Join-Path ([System.IO.Path]::GetTempPath()) ('np019-' + [guid]::NewGuid().ToString('N'))
 	$Script:PathA = Join-Path $Script:Root 'A'
 	$Script:PathB = Join-Path $Script:Root 'B'
+	# Every audit entry this file provokes (a send on a pipe whose server has gone, in the re-imported forced copies) goes to a throwaway ProgramData, never to the real catch-audit log.
+	$Script:SavedProgramData = $env:ProgramData
+	$null = New-Item -ItemType Directory -Path (Join-Path $Script:Root 'ProgramData') -Force
+	$env:ProgramData = Join-Path $Script:Root 'ProgramData'
 	$Script:SavedModulePath = $env:PSModulePath
+	. (Join-Path $PSScriptRoot 'TestFixtureTrust.ps1')
 }
 
 AfterAll {
 	$env:PSModulePath = $Script:SavedModulePath
+	$env:ProgramData = $Script:SavedProgramData
 	Remove-Item -LiteralPath $Script:Root -Recurse -Force -ErrorAction SilentlyContinue
 	Remove-Module NamedPipe -Force -ErrorAction SilentlyContinue
 }
@@ -46,9 +52,9 @@ Describe 'Resolve-PipeServerModule' {
 	BeforeAll {
 		$Script:FirstCopy = New-TestModule $Script:PathA 'NPCons' '1.0'
 		$Script:SecondCopy = New-TestModule $Script:PathB 'NPCons' '1.0'
-		$Script:Match = New-TestModule $Script:PathA 'NPReqOk' '1.0' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.19' }"
+		$Script:Match = New-TestModule $Script:PathA 'NPReqOk' '1.0' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }"
 		$Script:Mismatch = New-TestModule $Script:PathA 'NPReqOld' '1.0' -Required ("@{{ ModuleName = 'NamedPipe'; RequiredVersion = '{0}' }}" -f '9.9')
-		$Script:OtherNP = New-TestModule (Join-Path $Script:Root 'C') 'NamedPipe' '0.19'
+		$Script:OtherNP = New-TestModule (Join-Path $Script:Root 'C') 'NamedPipe' '0.21'
 		$env:PSModulePath = $Script:PathA + ';' + $Script:PathB + ';' + $Script:SavedModulePath
 		$Script:Resolve = {
 			param($Mtl, [switch]$Elevated, [switch]$Allow)
@@ -65,14 +71,14 @@ Describe 'Resolve-PipeServerModule' {
 		$R.Path | Should -BeNullOrEmpty
 	}
 	It 'imports nothing further for NamedPipe by name and version (no second import)' {
-		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.19' }).Path | Should -BeNullOrEmpty
+		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.21' }).Path | Should -BeNullOrEmpty
 	}
 	It 'imports nothing further for NamedPipe by the path of this copy' {
-		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.19'; Path = $Script:Manifest }).Path | Should -BeNullOrEmpty
+		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:Manifest }).Path | Should -BeNullOrEmpty
 	}
 	It 'refuses a different NamedPipe version or copy' {
-		{ Resolve-It @{ Name = 'NamedPipe'; Version = '9.9' } } | Should -Throw '*this session runs 0.19*'
-		{ Resolve-It @{ Name = 'NamedPipe'; Version = '0.19'; Path = $Script:OtherNP } } | Should -Throw '*different NamedPipe copy*'
+		{ Resolve-It @{ Name = 'NamedPipe'; Version = '9.9' } } | Should -Throw '*this session runs 0.21*'
+		{ Resolve-It @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:OtherNP } } | Should -Throw '*different NamedPipe copy*'
 	}
 	It 'resolves a name and version to the first full path on PSModulePath' {
 		(Resolve-It @{ Name = 'NPCons'; Version = '1.0' }).Path | Should -Be $Script:FirstCopy
@@ -170,7 +176,7 @@ Describe 'Elevated bootstrap: own-folder check (.NET only)' {
 		$Ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
 		$Assign = $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$Private:CheckFolder' }, $true)[0]
 		$Script:Check = $Assign.Right.Expression.ScriptBlock.GetScriptBlock()
-		$Script:Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+		$Script:Me = @(Get-FixtureTrustedSid -Path $Script:Root)
 		# A throwaway tree the current user owns; passing it needs the user trusted, which stands in for an admin-only folder.
 		$Script:Tree = Join-Path $Script:Root 'own-check'
 		$null = New-Item -ItemType Directory -Path (Join-Path $Script:Tree 'sub') -Force
@@ -186,20 +192,20 @@ Describe 'Elevated bootstrap: own-folder check (.NET only)' {
 		($R -join "`n") | Should -Match 'may write|owned by'
 	}
 	It 'accepts a tree whose only extra principal is trusted (stand-in for an admin-only folder)' {
-		@(& $Script:Check $Script:Tree @($Script:Me)).Count | Should -Be 0
+		@(& $Script:Check $Script:Tree $Script:Me).Count | Should -Be 0
 	}
 	It 'names a file that Everyone can modify, even inside a trusted tree' {
 		$Bad = Join-Path $Script:Tree 'sub\everyone.txt'
 		Set-Content -LiteralPath $Bad -Value 'x'
 		$null = & icacls.exe $Bad /grant '*S-1-1-0:(M)'
-		$R = @(& $Script:Check $Script:Tree @($Script:Me))
+		$R = @(& $Script:Check $Script:Tree $Script:Me)
 		($R -join "`n") | Should -Match 'everyone\.txt.*S-1-1-0'
 		Remove-Item -LiteralPath $Bad -Force
 	}
 	It 'refuses a link inside the tree' {
 		$Link = Join-Path $Script:Tree 'sub\junction'
 		$null = New-Item -ItemType Junction -Path $Link -Target $Script:Root
-		try { ((@(& $Script:Check $Script:Tree @($Script:Me))) -join "`n") | Should -Match 'junction.*is a link' }
+		try { ((@(& $Script:Check $Script:Tree $Script:Me)) -join "`n") | Should -Match 'junction.*is a link' }
 		finally { [System.IO.Directory]::Delete($Link) }
 	}
 	It 'refuses a missing and a relative path' {
@@ -208,7 +214,7 @@ Describe 'Elevated bootstrap: own-folder check (.NET only)' {
 	}
 	It 'is not changed by session functions that shadow Get-Acl, Get-ChildItem, Get-Item and Test-Path' {
 		$Plain = @(& $Script:Check $Script:Tree)
-		$PlainOk = @(& $Script:Check $Script:Tree @($Script:Me))
+		$PlainOk = @(& $Script:Check $Script:Tree $Script:Me)
 		function Get-Acl { $null }
 		function Get-ChildItem { }
 		function Get-Item { $null }
@@ -218,7 +224,7 @@ Describe 'Elevated bootstrap: own-folder check (.NET only)' {
 		function Select-Object { }
 		(Get-Acl -Path $Script:Tree) | Should -BeNullOrEmpty
 		$Shadowed = @(& $Script:Check $Script:Tree)
-		$ShadowedOk = @(& $Script:Check $Script:Tree @($Script:Me))
+		$ShadowedOk = @(& $Script:Check $Script:Tree $Script:Me)
 		$Plain.Count | Should -BeGreaterThan 0
 		($Shadowed -join "`n") | Should -BeExactly ($Plain -join "`n")
 		$PlainOk.Count | Should -Be 0
@@ -363,8 +369,8 @@ Describe 'Live server: planted module copy and size limits' -Tag 'Integration' {
 	BeforeAll {
 		$Plant = Join-Path $Script:Root 'plant'
 		$Script:Marker = Join-Path $Script:Root 'planted-ran.txt'
-		$null = New-TestModule $Plant 'NamedPipe' '0.19' -Body "Set-Content -LiteralPath '$($Script:Marker)' -Value 'ran'"
-		$null = New-TestModule $Plant 'NPLive' '1.0' -Body 'function Get-NPLiveAnswer { 42 }' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.19' }"
+		$null = New-TestModule $Plant 'NamedPipe' '0.21' -Body "Set-Content -LiteralPath '$($Script:Marker)' -Value 'ran'"
+		$null = New-TestModule $Plant 'NPLive' '1.0' -Body 'function Get-NPLiveAnswer { 42 }' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }"
 		$env:PSModulePath = $Plant + ';' + $Script:SavedModulePath
 		$Script:Live = $false
 		try
@@ -449,7 +455,7 @@ Describe 'Live server: over-long first line' -Tag 'Integration' {
 # Must stay last: it replaces the loaded module.
 Describe 'Live server: elevated branch of the bootstrap (forced in a copy)' -Tag 'Integration' {
 	BeforeAll {
-		$Copy = Join-Path $Script:Root 'forced\NamedPipe\0.19'
+		$Copy = Join-Path $Script:Root 'forced\NamedPipe\0.21'
 		$null = New-Item -ItemType Directory -Path $Copy -Force
 		Get-ChildItem -LiteralPath $Script:ModulePath -Exclude '.git', 'Tests', 'Examples' | Copy-Item -Destination $Copy -Recurse -Force
 		$Script:ServerFile = Join-Path $Copy 'FunctionsWindows\Start-PipeServerOrClient.ps1'
@@ -534,7 +540,7 @@ Describe 'Live server: elevated branch of the bootstrap (forced in a copy)' -Tag
 # unless the override switch is given. Must stay last: it replaces the loaded module.
 Describe 'Live server: own-folder check in the elevated bootstrap (forced in a copy)' -Tag 'Integration' {
 	BeforeAll {
-		$Copy = Join-Path $Script:Root 'forced-own\NamedPipe\0.19'
+		$Copy = Join-Path $Script:Root 'forced-own\NamedPipe\0.21'
 		$null = New-Item -ItemType Directory -Path $Copy -Force
 		Get-ChildItem -LiteralPath $Script:ModulePath -Exclude '.git', 'Tests', 'Examples' | Copy-Item -Destination $Copy -Recurse -Force
 		$ServerFile = Join-Path $Copy 'FunctionsWindows\Start-PipeServerOrClient.ps1'

@@ -212,6 +212,17 @@ $script:FunctionExportTable = @{
 	'Select-PipeTrustedModulePath'    = $false
 	'Get-PipeManifestReference'       = $false
 	'Resolve-PipeServerExecutable'    = $false
+	# 0.20 request policy: internal. Exported (by NOT being listed): Enable-PipeRequestLearning, Resolve-PipeMaxMessageSize, Get-PipeRequestCommand.
+	'Get-PipeNeverAllowedCommand'     = $false
+	'Format-PipePolicyReason'         = $false
+	'Write-PipePolicyEvent'           = $false
+	'Read-PipeRequestPolicyFile'      = $false
+	'Read-PipeLearnWindow'            = $false
+	'Resolve-PipeRequestPolicy'       = $false
+	'Resolve-PipeCoConsumer'          = $false
+	'Format-PipePolicyInfo'           = $false
+	'Add-PipeLearnedRequest'          = $false
+	'Resolve-PipeFunctionCall'        = $false
 }
 
 $script:DefaultModuleToLoad = @{

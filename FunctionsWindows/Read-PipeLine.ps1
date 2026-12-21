@@ -9,7 +9,7 @@
 		cannot make the process buffer an endless line: as soon as the limit is passed it throws.
 
 		What has been read but not yet returned (the rest of a block, a partial line, a read still outstanding after a
-		timeout) is kept with the reader object, so the next call carries on where this one stopped. All reads of one
+		timeout) is kept beside the reader (in a weak table, never on the reader itself, so serialising a session stays small), so the next call carries on where this one stopped. All reads of one
 		reader must therefore go through this function; reading the same reader directly would skip that data.
 
 		It depends on nothing else in the module: the health-pipe listener loads it into its own bare runspace.
@@ -42,9 +42,12 @@
 
 	Try
 	{
-		$Private:Property = $Reader.PSObject.Properties['PipeLineState']
-		If ($Private:Property) { $Private:State = $Private:Property.Value }
-		Else
+		# The state is kept beside the reader, not on it: a property on the reader is serialised with the session
+		# (ConvertTo-Serial) and made it megabytes long.
+		If ($null -eq $Script:PipeLineStates) { $Script:PipeLineStates = [System.Runtime.CompilerServices.ConditionalWeakTable[Object, Object]]::new() }
+		$Private:Key = $Reader.PSObject.BaseObject
+		$Private:State = $null
+		If (-not $Script:PipeLineStates.TryGetValue($Private:Key, [ref]$Private:State))
 		{
 			$Private:Stream = $null
 			If ($Reader -is [System.IO.StreamReader]) { $Private:Stream = $Reader.BaseStream }
@@ -58,7 +61,7 @@
 				Available = 0
 				Task      = $null
 			}
-			Add-Member -InputObject $Reader -NotePropertyName PipeLineState -NotePropertyValue $Private:State
+			$Script:PipeLineStates.Add($Private:Key, $Private:State)
 		}
 
 		$Private:Watch = [System.Diagnostics.Stopwatch]::StartNew()

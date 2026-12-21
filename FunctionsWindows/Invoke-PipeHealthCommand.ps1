@@ -17,7 +17,7 @@
 		The session's PipeInfo (supplies the pipe name and the command token).
 
 		.PARAMETER Command
-		STATUS, CANCEL or KILL.
+		STATUS, CANCEL, KILL or (0.21) POLICY.
 
 		.PARAMETER RequestId
 		Optional. For CANCEL: only act if this request id is the one running (guards against cancelling the NEXT
@@ -38,7 +38,7 @@
 		[AllowNull()]
 		$PipeInfo,
 		[Parameter(Mandatory)]
-		[ValidateSet('STATUS', 'CANCEL', 'KILL')]
+		[ValidateSet('STATUS', 'CANCEL', 'KILL', 'POLICY')]
 		[String]$Command,
 		[Int]$RequestId = 0,
 		[Int]$TimeoutMs = 6000

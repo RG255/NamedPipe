@@ -20,7 +20,7 @@ BeforeAll {
 	Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
 	Import-Module $Script:Manifest -Force
 	Mock Write-MyCatchAudit { } -ModuleName NamedPipe
-	$Script:Mtl = @{ Name = 'NamedPipe'; Version = '0.19'; Path = $Script:Manifest }
+	$Script:Mtl = @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:Manifest }
 	# One throwaway root for everything a spawned server could write.
 	$Script:Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('np18-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 	$null = New-Item -ItemType Directory -Path (Join-Path $Script:Scratch 'ProgramData') -Force
@@ -309,6 +309,8 @@ Describe 'Health command only goes to the verified server process' {
 Describe 'RequestPolicy Audit mode' {
 	BeforeAll {
 		Mock Write-PipePolicyAuditEvent { 'audited' } -ModuleName NamedPipe
+		# 0.20: an Enforce refusal also writes an Event Log entry; nothing here may reach the real log.
+		Mock Write-PipeEventLogEntry { } -ModuleName NamedPipe
 		$Script:RunPolicy = {
 			param($Policy, $Request)
 			# Get-SBResult reads $ServerClientParams from its caller's scope (the server's own variable).

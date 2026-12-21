@@ -32,10 +32,10 @@ Param (
 )
 
 Remove-Module -name NamedPipe -force -ErrorAction SilentlyContinue
-# Use the DEPLOYED 0.19 by name+version. Loading source by path timed out because the spawned
-# SERVER process re-resolves the module and the source dev folder is not on PSModulePath. Deploy 0.19
+# Use the DEPLOYED 0.21 by name+version. Loading source by path timed out because the spawned
+# SERVER process re-resolves the module and the source dev folder is not on PSModulePath. Deploy 0.21
 # (side-by-side) and re-deploy after each source change before testing.
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
 function Invoke-RequiredAction
 {
 	<#
@@ -224,7 +224,7 @@ function Invoke-RequiredAction
 	$Private:RlModule = Get-Module -Name NamedPipe | Select-Object -First 1
 	$Private:RlScp.$StrPipeInfo = $Private:RlModule.Invoke(
 		{ param($d) Start-PipeServerOrClient -SerialData $d },
-		(ConvertTo-Serial -Object $Private:RlScp)
+		(ConvertTo-Serial -Object $Private:RlScp -Encoding Utf8 -ChunkSize 0)
 	)
 
 	If ($Private:RlScp.$StrPipeInfo.$StrError -or -not $Private:RlScp.$StrPipeInfo.$StrPipe.IsConnected)
@@ -276,7 +276,7 @@ function Invoke-RequiredAction
 		$Private:HoMod = Get-Module -Name NamedPipe | Select-Object -First 1
 		$Private:HoScp.$StrPipeInfo = $Private:HoMod.Invoke(
 			{ param($d) Start-PipeServerOrClient -SerialData $d },
-			(ConvertTo-Serial -Object $Private:HoScp)
+			(ConvertTo-Serial -Object $Private:HoScp -Encoding Utf8 -ChunkSize 0)
 		)
 		If ($Private:HoScp.$StrPipeInfo.$StrError -or -not $Private:HoScp.$StrPipeInfo.$StrPipe.IsConnected)
 		{ Write-Host '[Handoff] FAILED - could not reconnect the harness after the hand-off.' -ForegroundColor Red }

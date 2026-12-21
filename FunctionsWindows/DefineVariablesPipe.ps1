@@ -104,6 +104,12 @@ $MyVars = [Ordered]@{
 			Option = $VONone
 			Use    = '0.13 PID hand-off: request type the authenticated client sends to ARM the server with the next connection PID (PID in $StrRequest)'
 		}
+		StrFunctionCall       = @{
+			Value  = 'FunctionCall'
+			Scope  = $VSScript
+			Option = $VONone
+			Use    = '0.20: request type. The request text is the NAME of a function exported by the consumer module and Parameters is a hashtable of data; the server splats it into that function and parses nothing.'
+		}
 		StrHandinMarker       = @{
 			Value  = 'HANDIN'
 			Scope  = $VSScript

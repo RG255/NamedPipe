@@ -2,13 +2,13 @@
 #requires -Version 5.0
 <#
     .SYNOPSIS
-    Live check of what an ELEVATED server may load (0.19). Run by hand from a NON-ELEVATED shell.
+    Live check of what an ELEVATED server may load (0.20). Run by hand from a NON-ELEVATED shell.
 
     .DESCRIPTION
     Without -Deployed it uses the source tree of this version:
       1. an elevated session is refused, with no UAC prompt, because the tree is not admin-only;
       2. with AllowUntrustedModulePath it warns and starts (ONE UAC prompt, it may be on the taskbar).
-    With -Deployed it uses the NamedPipe 0.19 installed under Program Files: an elevated session starts with no
+    With -Deployed it uses the NamedPipe 0.21 installed under Program Files: an elevated session starts with no
     warning (ONE UAC prompt), and the server's module path and loaded NamedPipe copy are checked.
 
     Run under powershell.exe and under pwsh.exe.
@@ -45,7 +45,7 @@ if ($Deployed)
 {
 	$Folder = 'WindowsPowerShell\Modules'
 	if ($PSVersionTable.PSVersion.Major -gt 5) { $Folder = 'PowerShell\Modules' }
-	$Manifest = Join-Path -Path $env:ProgramFiles -ChildPath "$Folder\NamedPipe\0.19\NamedPipe.psd1"
+	$Manifest = Join-Path -Path $env:ProgramFiles -ChildPath "$Folder\NamedPipe\0.21\NamedPipe.psd1"
 }
 else { $Manifest = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'NamedPipe.psd1' }
 Import-Module -Name $Manifest -Force -ErrorAction Stop

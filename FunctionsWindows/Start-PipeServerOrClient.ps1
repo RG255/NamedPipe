@@ -424,6 +424,34 @@ Function Start-PipeServerOrClient
 				# git-cloned module (never run through Deploy-Modules) still gets the failure-pointer source. Idempotent;
 				# needs admin to CREATE (hence the $Administrator gate) - writing to it later needs none.
 				if ($Administrator) { $null = Register-PipeEventSource }
+				# 0.20: the request policy is decided HERE, in the server, from the consumer's own RequestPolicy.psd1 (in the folder this
+				# process verified before loading it). A RequestPolicy the client sent can only tighten it. The consumer module object is
+				# kept so a function-call request can only name one of ITS exported functions.
+				$Script:PipeConsumerModule = $null
+				$Private:ConsumerPath = [String]$ServerClientParams.$StrModuleToLoad.Path
+				If ($Private:ConsumerPath)
+				{
+					$Private:ConsumerFolder = [System.IO.Path]::GetDirectoryName($Private:ConsumerPath).TrimEnd('\')
+					$Script:PipeConsumerModule = @(Get-Module | Where-Object { $_.Name -eq [String]$ServerClientParams.$StrModuleToLoad.Name -and ([String]$_.ModuleBase).TrimEnd('\') -ieq $Private:ConsumerFolder } | Select-Object -First 1)[0]
+				}
+				$Private:PolicyDecision = Resolve-PipeRequestPolicy -ModuleToLoad $ServerClientParams.$StrModuleToLoad -ClientPolicy $ServerClientParams.$StrRequestPolicy -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
+				$ServerClientParams.$StrRequestPolicy = $Private:PolicyDecision.Policy
+				Add-ServerLogEntry -Message ('request policy: source {0}, learn mode {1}' -f $Private:PolicyDecision.Source, $Private:PolicyDecision.LearnActive)
+				# 0.21 co-consumers: other modules the PRIMARY module's own admin-only policy names (never the client). Each is loaded only with its own
+				# valid policy and its functions run under that policy. The set is fixed here, once, for the life of this server.
+				$Script:PipeCoConsumers = @()
+				$Private:CoResult = $null
+				If ($null -ne $Private:PolicyDecision.Policy -and $Private:PolicyDecision.Source -in 'file', 'file+client' -and @($Private:PolicyDecision.Policy['CoConsumers']).Count -gt 0)
+				{
+					$Private:CoResult = Resolve-PipeCoConsumer -Names @($Private:PolicyDecision.Policy['CoConsumers']) -RunningBase ([String]$ExecutionContext.SessionState.Module.ModuleBase) -PrimaryName ([String]$ServerClientParams.$StrModuleToLoad.Name) -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
+					# The stricter setting wins for what the session shares (script-text requests): Enforce over Audit, function calls only over script text.
+					ForEach ($Private:CoRecord in @($Script:PipeCoConsumers))
+					{
+						If ($Private:CoRecord.Mode -eq 'Enforce' -and [String]$ServerClientParams.$StrRequestPolicy['Mode'] -ne 'Enforce') { $ServerClientParams.$StrRequestPolicy['Mode'] = 'Enforce' }
+						If ([bool]$Private:CoRecord.Policy['RequireFunctionCalls']) { $ServerClientParams.$StrRequestPolicy['RequireFunctionCalls'] = $true }
+					}
+				}
+				$Script:PipePolicyInfo = Format-PipePolicyInfo -Policy $ServerClientParams.$StrRequestPolicy -Source $Private:PolicyDecision.Source -LearnActive $Private:PolicyDecision.LearnActive -CoConsumer @($Script:PipeCoConsumers) -Skipped $(If ($Private:CoResult) { @($Private:CoResult.Skipped) } Else { @() })
 
 				# 0.11 hardening (4.3): first-connect deadline budget (from pipe creation) + PowerShell.Exiting teardown.
 				$Private:FirstConnectDeadlineMs = [int]$ServerClientParams.$StrClientConnectTimeout + 2000
@@ -667,6 +695,7 @@ Function Start-PipeServerOrClient
 								CancelRequested = $false
 								DeniedCount     = 0
 								PipeInfo        = $ServerClientParams.$StrPipeInfo
+								PolicyInfo      = [String]$Script:PipePolicyInfo
 							})
 					}
 					$Private:CommandToken = Get-PipeCommandToken -Nonce ([string]$ServerClientParams.$StrNonce)
@@ -847,7 +876,7 @@ Function Start-PipeServerOrClient
 									{
 										$hWriter.WriteLine('PONG:' + $msg.Substring(5))
 									}
-									elseif ($msg -and $State -and $msg -match '^(STATUS|CANCEL|KILL):')
+									elseif ($msg -and $State -and $msg -match '^(STATUS|CANCEL|KILL|POLICY):')
 									{
 										# 0.16 command channel. Wire form: <CMD>:<64-hex command token>[:<request id>].
 										# Runs here, in the health runspace, so it still answers while the main runspace is
@@ -880,6 +909,10 @@ Function Start-PipeServerOrClient
 												$hWriter.WriteLine(('STATUS:busy;id={0};elapsedMs={1}' -f $State.Id, $elapsed))
 											}
 											else { $hWriter.WriteLine('STATUS:idle') }
+										}
+										elseif ($cmdName -eq 'POLICY')
+										{
+											$hWriter.WriteLine('POLICY:' + [string]$State.PolicyInfo)
 										}
 										elseif ($cmdName -eq 'CANCEL')
 										{
@@ -964,7 +997,7 @@ Function Start-PipeServerOrClient
 							{Write-Host "DEBUG SERVER: Receive-Data returned, Type = $($DataObject.$StrType)" -ForegroundColor Green}
 							Switch ($DataObject.$StrType)
 							{
-								$StrScriptBlock
+								{ $_ -eq $StrScriptBlock -or $_ -eq $StrFunctionCall }
 								{
 									If ($ServerClientParams.$StrInfoDisplay -band 4)
 									{Write-Host 'DEBUG SERVER: Processing ScriptBlock request' -ForegroundColor Magenta}

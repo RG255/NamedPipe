@@ -1,4 +1,4 @@
-﻿# NamedPipe Module v0.19 - User Guide
+# NamedPipe Module v0.21 - User Guide
 
 For a short, practical guide to the session patterns and pitfalls when calling NamedPipe from your own scripts, see
 [Docs/UsingFromScripts.md](Docs/UsingFromScripts.md). This guide is the full reference.
@@ -20,6 +20,8 @@ The NamedPipe module provides Inter-Process Communication (IPC) between PowerShe
 - **Authenticated integrity frame on every pipe line (0.17)** - id, length and payload covered by an HMAC keyed from the session nonce, verified at both ends; replays refused
 - **Direction-marked frames, server-process check and nonce handover (0.18)** - a request frame is never accepted as a response; the client confirms the pipe is served by the process it started before sending the nonce; an elevated server takes the nonce over the pipe; a request policy can run in Audit mode first
 - **Safer loading, identities and limits (0.19)** - an elevated server loads only from administrator-only folders, by full path; access identities are resolved by their full name; pipe lines and messages have a size limit
+- **Server-side request policy, function-call requests and learn mode (0.20)** - the elevated server reads `RequestPolicy.psd1` from the consumer's administrator-only folder (a client can only tighten it); a built-in never-allow list; requests that carry only a function name and data; learn mode and a scanning tool to build the allowlist; refusals logged. See "Writing a request policy for your own module"
+- **Co-consumer sessions (0.21)** - the consumer's `RequestPolicy.psd1` can name other modules (`CoConsumers`) that one elevated session also serves, each only under its own policy file; new events 4520-4521; `Get-PipeRequestStatus -Policy`. See "Co-consumers"
 - Built-in debug output at multiple verbosity levels
 - **FunctionExportTable** - internal functions are no longer exported by default
 - **Consumer module tracking** - spawned server automatically imports consumer modules
@@ -73,7 +75,7 @@ only where you can test that list thoroughly.
 
 | Feature | Description |
 |---------|-------------|
-| `RequestPolicy` option (request allowlist) | Session-level option that constrains what the elevated server will execute. When set, every request must pass a **default-deny AST allowlist** BEFORE it runs: only calls to commands in `AllowedCommands`, with literal/variable/array/hashtable arguments, are permitted; everything else (Add-Type, `&`/`.` invocation, Invoke-Expression, `.NET` method/type expressions, in-request function defs, computed/interpolated arguments, and - by default-deny - any construct not on the allow list, e.g. a `LanguageMode` assignment) is rejected. On rejection the server does NOT execute and returns `Error = 'Request blocked by pipe request policy: <reason>'`. **Not set = no enforcement (unchanged from 0.9): the server runs whatever the authenticated client sends.** |
+| `RequestPolicy` option (request allowlist) | Session-level option that constrains what the elevated server will execute. When set, every request must pass a **default-deny AST allowlist** BEFORE it runs: only calls to commands in `AllowedCommands`, with literal/variable/array/hashtable arguments, are permitted; everything else (Add-Type, `&`/`.` invocation, Invoke-Expression, `.NET` method/type expressions, in-request function defs, computed/interpolated arguments, and - by default-deny - any construct not on the allow list, e.g. a `LanguageMode` assignment) is rejected. On rejection the server does NOT execute and returns `Error = 'Request blocked by pipe request policy: <reason>'`. **Not set = no enforcement (unchanged from 0.9) unless the consumer ships a server-side `RequestPolicy.psd1` (0.20, see "Writing a request policy for your own module"): the server then runs whatever the authenticated client sends only when neither exists.** |
 
 **Usage:**
 
@@ -353,6 +355,30 @@ Options (set through `Start-PipeSession -Options`, like the others in the Config
 What is not checked automatically: a client that connects to an existing server by name (a hand-off, or a hand-built connection) does
 not know which process to expect and skips the server check.
 
+### What's New in v0.21 (co-consumer sessions)
+
+| Area | What 0.21 does |
+|------|----------------|
+| Co-consumers | `CoConsumers = @('OtherModule')` in the primary module's administrator-only `RequestPolicy.psd1`. The server loads each named module only if it is installed in an administrator-only folder and has its own valid `RequestPolicy.psd1`; its functions run only under that policy. Not installed: skipped (4520). See "Co-consumers: one session for several modules". |
+| Function calls | Looked up among the primary's and every co-consumer's exports; a name exported by more than one module is refused as ambiguous. |
+| Logging | 4520 (co-consumer not installed) and 4521 (co-consumer loaded); the 4514-4519 entries name the co-consumer. |
+| Status | `Get-PipeRequestStatus -Policy` reports the policy source, mode, counts, each co-consumer and any skipped name. |
+| Security | New section "Security: enforcing a request policy is your responsibility": a consumer that ships no policy, or Audit, is not protected. |
+
+### What's New in v0.20 (server-side request policy, function-call requests, learn mode)
+
+| Area | What 0.20 does |
+|------|----------------|
+| Policy file | The elevated server reads `RequestPolicy.psd1` (keys `Mode`, `AllowedCommands`, `AllowedFunctions`, `RequireFunctionCalls`, `AllowComputedArguments`, and from 0.21 `CoConsumers`) from the consumer module's folder. A client `RequestPolicy` can only tighten it. No file: unchanged behaviour with a warning (4519). A file that is invalid or not administrator-only: everything refused (4516). |
+| Never-allow list | `Invoke-Expression`, `Add-Type`, `Invoke-Command`, `Start-Job`, `Start-ThreadJob`, `Import-Module`, `powershell`, `pwsh`, `cmd` and any `-EncodedCommand` are refused before an allowlist is consulted, including through a path, a module-qualified name or an alias. A policy file cannot remove them. |
+| Function-call requests | `Send-Request -Type FunctionCall`: the request is a function name; the parameters are data. The server resolves the name only among the verified consumer module's exported functions and splats the parameters. |
+| Learn mode | `Enable-PipeRequestLearning` (administrator) lets the next elevated server record command and function NAMES into `RequestPolicy.learned.psd1` for a bounded time. It never blocks, never enforces and never edits `RequestPolicy.psd1`. |
+| Scanning tool | `Get-PipeRequestCommand` lists the commands and functions a consumer's scripts send. |
+| Logging | Enforce refusals (4515), policy load failures (4516), learn start/stop (4517), ignored entries (4518) and a missing policy (4519) go to the Application log (source `NamedPipe`), with command names and reasons but never arguments. |
+| Message size | `Resolve-PipeMaxMessageSize` lets a consumer read `MaxMessageSize` from its options file safely. The default is unchanged. |
+
+Full details and the consumer-author checklist: "Writing a request policy for your own module" below.
+
 ### What's New in v0.19 (what an elevated server may load, access identities, size limits)
 
 | Area | What 0.19 does |
@@ -366,6 +392,26 @@ not know which process to expect and skips the server check.
 The request policy is unchanged and still opt-in: with no `RequestPolicy`, or one in `Mode = 'Audit'`, nothing is enforced and the
 server runs whatever the authenticated client sends.
 
+## Security: enforcing a request policy is your responsibility
+
+NamedPipe gives a standard-user process a pipe into an elevated process. It cannot decide for you what that process may run: the
+request policy is part of YOUR module, and only you can make it enforce.
+
+| Your module ships | What the elevated server does |
+|---|---|
+| No `RequestPolicy.psd1` | **Nothing is restricted.** Whatever the authenticated client sends runs elevated. One Warning (4519) is logged. |
+| A policy with `Mode = 'Audit'` | Nothing is blocked. Each request the policy would refuse is logged (4514). This is a measuring tool, not a protection. |
+| A policy with `Mode = 'Enforce'` in an administrator-only folder | Requests outside the policy are refused and logged (4515); an invalid or writable policy file refuses everything (4516). |
+
+What you must do: ship an administrator-only `RequestPolicy.psd1` with `Mode = 'Enforce'` (prefer `RequireFunctionCalls = $true` and a
+short `AllowedFunctions` list), install the module in an administrator-only location, and move from Audit to Enforce once the
+Application log (source `NamedPipe`) shows no 4514 in real use. NamedPipe itself cannot enforce a policy for a consumer that ships
+none, or ships Audit. ConfigureDefender ships an Enforce policy; VHDTools and VaultTools ship Audit while live use is observed and move to Enforce once that
+use shows no 4514.
+
+Threat model: malware running as the current user that injects into, or connects to, an already running elevated session. A policy
+limits what such a process can make the elevated side do. Theft of the administrator password is out of scope. See "Writing a request
+policy for your own module" for the file format and the checklist.
 ## Architecture
 
 The module uses a client-server architecture over Windows Named Pipes:
@@ -406,7 +452,7 @@ The `$Str*` variables (e.g., `$StrInfoDisplay`, `$StrChunkSize`) are string cons
 ```powershell
 # Step 1: Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
 
 # Step 2: Capture bound parameters and start session
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -677,7 +723,7 @@ Param (
 ```powershell
 # 1. Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
 
 # 2. Capture bound parameters
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -792,7 +838,7 @@ These are set via script parameters or the `Options` hashtable in `Start-PipeSes
 | `RedactPotentialSecrets` (v0.15+) | Bool | $True | Gates the built-in structural base64 check described below. See that section before changing this. |
 | `NonceViaPipe` (v0.18+) | Bool | unset (automatic) | `$true`: every server takes the session nonce over the pipe instead of from its start-up command; `$false`: always on the start-up command. Unset: over the pipe when the server is started elevated. |
 | `VerifyServerPid` (v0.18+) | Bool | $True | The client refuses to send its nonce to a pipe served by a process other than the server it started. Switch off only to diagnose a "refusing to use the pipe" report. |
-| `MaxMessageSize` (v0.19+) | Int | 268435456 | Longest serialized message, in characters (Base64 of the whole data object, so larger than the data itself), sent or accepted by either end. A larger request is not sent (`.Error` says so, session stays open); a larger result is replaced by that error. |
+| `MaxMessageSize` (v0.19+) | Int | 268435456 | Longest serialized message, in characters (Base64 of the whole data object, so larger than the data itself), sent or accepted by either end. A larger request is not sent (`.Error` says so, session stays open); a larger result is replaced by that error. About 1,048,576 is a sensible limit for most consumers; a consumer can read it from an administrator-only options file with `Resolve-PipeMaxMessageSize` (0.20). |
 | `AllowUntrustedModulePath` (v0.19+) | Bool | $False | Development or synced folder only: start an elevated server from folders that are not administrator-only, with a warning. Anything a standard user can change there then runs elevated. |
 | `WaitSeconds` (v0.16+) | Int | 300 | With `Wait` set: seconds the server window stays open after the pipe exits or the server crashes (1..3600; a keypress ends it early). Replaces the unbounded `Pause`. |
 
@@ -948,7 +994,7 @@ Created from ServerClientParams. Contains the splatting parameters for `Send-Req
 
 ### DataObject
 The communication payload. Contains:
-- `Type` - Request type (ScriptBlock, Security, ExitPipe)
+- `Type` - Request type (ScriptBlock, FunctionCall (0.20), Security, ExitPipe)
 - `Request` - The command to execute
 - `Parameters` - Optional parameters for the command: a string, a hashtable, an ordered dictionary or a PSCustomObject
   (values are escaped for you). Any other type fails the request with "Unsupported Parameters type".
@@ -1243,7 +1289,7 @@ When your module depends on NamedPipe (via `RequiredModules` in your psd1), the 
 # VHD.psd1
 @{
     RequiredModules = @(
-        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.19' }
+        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }
     )
 }
 ```
@@ -1306,7 +1352,7 @@ Param (
 
 # Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
 
 # Define your actions to execute on the server
 function Invoke-MyActions
@@ -1356,6 +1402,8 @@ Run with: `.\MyScript.ps1 -InfoDisplay 1 -Wait`
 
 ## Running as Administrator
 
+An elevated session runs whatever your request policy allows: see "Security: enforcing a request policy is your responsibility".
+
 To run the server process with elevated privileges:
 
 ```powershell
@@ -1396,6 +1444,9 @@ These are exported and available to consumers:
 | `Write-MyLog` | Logging utility |
 | `Exit-Pipe` | Gracefully closes pipe on error conditions |
 | `Assert-File` | File assertion utility |
+| `Enable-PipeRequestLearning` | 0.20: administrator turns request-policy learn mode on or off for a consumer folder (`-ModuleFolder`, `-Hours` 1-336, `-Stop`) |
+| `Get-PipeRequestCommand` | 0.20: scan a consumer's scripts for the commands and functions they send (`-ConsumerRoot`, `-WrapperCommand`, `-IncludeTests`) |
+| `Resolve-PipeMaxMessageSize` | 0.20: validate a `MaxMessageSize` value read from a consumer's options file (`-Value`, `-OptionsPath`) |
 | `Assert-Folder` | Folder assertion utility |
 | `Send-ProgressInfo` | Sends progress messages from server to client |
 | `Get-ChunkBufferStatus` | Returns the status of pending chunk transfers |
@@ -1461,7 +1512,11 @@ These are used internally by the module and are not available to consumers:
 | `Get-NewPipeName` | Generates unique pipe names |
 | `Set-Window` / `Set-MyWindowState` | Window position, size and state helpers (vendored; used on the server side) |
 | `Publish-SetWindowCode` | Compiles Win32 P/Invoke code |
-| `Test-RequestPolicy` | Decides whether a request may run, using the default-deny allowlist of the opt-in `RequestPolicy` option |
+| `Test-RequestPolicy` | Decides whether a request may run, using the default-deny allowlist and the never-allow list |
+| `Resolve-PipeRequestPolicy` / `Read-PipeRequestPolicyFile` | 0.20: the elevated server's policy file loading and merge with a client policy |
+| `Resolve-PipeFunctionCall` | 0.20: resolves a function-call request among the consumer module's exported functions |
+| `Add-PipeLearnedRequest` / `Read-PipeLearnWindow` | 0.20: learn-mode recording and its time window |
+| `Write-PipePolicyEvent` | 0.20: Application log entries 4514-4519; 0.21 adds 4520-4521 |
 
 ### Exporting All Functions for Testing
 
@@ -1469,7 +1524,7 @@ Set `$env:NAMEDPIPE_EXPORT_ALL = '1'` before importing the module to bypass the 
 
 ```powershell
 $env:NAMEDPIPE_EXPORT_ALL = '1'
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.19   # all functions now available
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.21   # all functions now available
 $env:NAMEDPIPE_EXPORT_ALL = $null                           # clear before importing normally
 ```
 
@@ -1497,6 +1552,164 @@ Exit-PSHostProcess   # when done
 This supports full interactive debugging (step, inspect variables, call stack) against the actual
 running server process, rather than a pre-planted, more limited breakpoint list - and requires
 nothing to be added to a request to enable it.
+
+## Writing a request policy for your own module (0.20+; co-consumers 0.21+)
+
+Read "Security: enforcing a request policy is your responsibility" first: without an Enforce policy shipped by your module, nothing is restricted.
+
+NamedPipe is a library: the elevated server runs what the connected client sends. A request policy narrows that to the few things
+your module needs. From 0.20 the policy lives in a file inside **your module's own folder**, read by the **elevated server**, so the
+standard-user client cannot supply, loosen or switch it off.
+
+### The file
+
+Create `RequestPolicy.psd1` next to your module manifest, in the folder you install for all users (Program Files). It is a data file
+(no code runs when it is read):
+
+```powershell
+@{
+    SchemaVersion         = 1
+    Mode                  = 'Audit'                 # 'Audit' logs what would be refused; 'Enforce' refuses it
+    AllowedFunctions      = @('Get-MyThing', 'Set-MyThing')   # functions your module exports (function-call requests)
+    AllowedCommands       = @()                     # commands for script-text requests; leave empty if you have none
+    RequireFunctionCalls  = $true                   # refuse every script-text request
+    AllowComputedArguments = $false                 # $true only permits interpolated strings in arguments
+    CoConsumers           = @()                     # 0.21: other modules this session may also serve (see Co-consumers)
+}
+```
+
+- Names are plain: letters, digits, `_`, `-`, `.`. No wildcards, paths or spaces. At most 500 entries; the file must be under 1 MiB.
+- `Mode` missing means `Enforce`. Any key not listed above makes the file invalid.
+- Commands on the built-in never-allow list (below) are dropped from the file with a log entry; a file cannot allow them.
+
+### What the server does with it
+
+| Situation | Result |
+|---|---|
+| No file, and the client set no policy | Today's behaviour (runs whatever the client sends). One Warning, event 4519, so it is visible. |
+| No file, but the client set a policy | The client's policy is used as sent, with one Warning (4519): a client policy is not a boundary, because the client can change or drop it. |
+| File valid, `Mode = 'Audit'` | Nothing is blocked; each request the policy would refuse writes event 4514. |
+| File valid, `Mode = 'Enforce'` | Requests outside the policy are refused before they run; event 4515. |
+| File present but invalid, unreadable, or in a folder a standard user can write | **Everything is refused**, event 4516. A broken Enforce policy never falls back to "allow". |
+| The client also passes `RequestPolicy` in its options | May only tighten: Enforce wins, lists are intersected, `RequireFunctionCalls` is true if either says so. It can never loosen the file. |
+
+The file is read once, when the elevated server starts; the start-up check already requires your module folder (every file in it, and
+every folder above it) to be administrator-only, so the policy file is covered by that check. Edit it, reinstall, and start a new
+session to apply a change.
+
+### Never-allow list
+
+These are refused before any allowlist is consulted and cannot be allowed by any policy: `Invoke-Expression` / `iex`, `Add-Type`,
+`Invoke-Command` / `icm`, `Start-Job` / `sajb`, `Start-ThreadJob`, `Import-Module` / `ipmo`, `powershell`, `pwsh`, `cmd` (with or
+without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). The check looks at the leaf of a path
+(`C:\x\iex.exe`), a module-qualified name, and follows aliases. Dynamic scriptblock creation, member and type expressions,
+sub-expressions, `&` and `.` invocation, assignments and redirections are refused by the policy's default-deny syntax check whether
+or not they name a command.
+
+### Function-call requests (recommended)
+
+The safest policy removes script text altogether. The client sends only a function **name** and a hashtable of parameters as data:
+
+```powershell
+$SendRequestParams.DataObject.Parameters = @{ Name = 'Sample'; Count = 3 }
+$SendRequestParams.Type = 'FunctionCall'
+$SendRequestParams.DataObject = 'Get-MyThing' | Send-Request @SendRequestParams
+```
+
+The elevated server looks the name up **only** among the functions exported by the verified, administrator-only consumer module (not
+the session scope, other modules, aliases or paths), checks it against `AllowedFunctions`, checks that every parameter key is a
+declared parameter of that function, and calls it by splatting. Nothing the client sends is parsed as PowerShell. A parameter named
+`Data` receives the request's data object. Set `RequireFunctionCalls = $true` and no script-text request is accepted at all; the
+script-text path remains available for third parties that do not use it.
+
+**The limit of this model.** A listed function is trusted code that runs elevated with whatever the client puts in its parameters.
+The policy cannot make a function safe. Consumer-author checklist, for every function you list:
+
+1. Treat every parameter as hostile. Validate it: `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateRange()]`, typed parameters
+   (`[int]`, `[guid]`), and for paths resolve them and check they stay inside the folder you expect.
+2. Never pass a parameter value to `Invoke-Expression`, `[scriptblock]::Create()`, `Add-Type`, `Start-Process`, `& $value`, `cmd /c`
+   or `powershell -Command`, or build a command string from it.
+3. Do not accept a scriptblock, a command name, or a file to run as a parameter.
+4. Keep the list short; a function that does a lot (a general "run this action by name" function) is a back door.
+5. Return data, not secrets you do not need to return; do not echo parameter values into logs.
+6. Install the module in an administrator-only location; the elevated server refuses a module in any other folder.
+
+### Generating a starting list
+
+- **Learn mode (administrator-started, time-bounded).** From an elevated prompt run `Enable-PipeRequestLearning -ModuleFolder
+  '<your module folder>' -Hours 24`. It writes `RequestPolicy.learn.psd1` (one key, `Until`, at most 14 days ahead) into your
+  administrator-only module folder. The next elevated server started from that folder records only the **names** of commands and
+  functions it is sent (never arguments, never never-allow names) into `RequestPolicy.learned.psd1`, merging with earlier sessions
+  and never blocking anything. It writes nothing outside the window. `-Stop` removes the switch. Review the learned file, copy what
+  you accept into `RequestPolicy.psd1`, and test. Learn mode never overwrites `RequestPolicy.psd1`, never turns on Enforce, and is
+  refused while an Enforce policy is in force. A standard-user client cannot turn it on: only a file in the administrator-only
+  folder does.
+- **Static scan.** `Get-PipeRequestCommand -ConsumerRoot '<your source folder>'` reads your scripts (no code runs) and lists the
+  command names and function names they send, plus anything it could not read statically (`Dynamic`) and anything on the never-allow
+  list (`NeverAllowed`).
+
+### Co-consumers: one session for several modules (0.21+)
+
+**Trust.** A co-consumer is trusted with the primary session's elevated process: anything it exports and lists in its own `AllowedFunctions` runs elevated. List only modules you trust and ship. The stricter-Mode rule applies to script text, but each function is judged by its own module's policy, so the weakest listed policy is the weakest link for its functions.
+
+A session loads one module (`ModuleToLoad`). If a workflow needs functions from a second module too (for example a module that
+unlocks something and a module that uses it), name the second module in your policy file instead of opening a second elevated
+session:
+
+```powershell
+@{
+    Mode             = 'Enforce'
+    AllowedFunctions = @('Get-MyThing')
+    CoConsumers      = @('OtherModule')     # module names only: no paths, versions or wildcards (at most 20)
+}
+```
+
+- The list is read **only from the administrator-only policy file of the module the client named**. A client cannot add a
+  co-consumer through the session options, and a co-consumer's own `CoConsumers` list is not followed (no chaining).
+- At server start each name is resolved like the primary module (installed copies the server can see, the version in the module's
+  `LiveVersion.psd1` first, else the newest), must sit in an administrator-only folder, and must have **its own valid
+  `RequestPolicy.psd1`**. Only then is it imported (event 4521). A module with no usable policy is not imported and none of its
+  functions can be called (event 4516); the rest of the session carries on.
+- A name that is not installed is logged (event 4520) and skipped. Both modules stay optional: neither needs the other to be present.
+- A function-call request is looked up among the exports of the primary module and every loaded co-consumer. A name exported by more
+  than one is **refused as ambiguous**. A co-consumer's function runs only if its **own** `AllowedFunctions` lists it, judged by its
+  **own** `Mode`. The never-allow list applies to all.
+- Script-text requests are judged by the primary's `AllowedCommands`. When the session holds several modules the stricter setting
+  wins: `Enforce` if any of them enforces, and `RequireFunctionCalls` if any of them requires it.
+- The set is fixed when the elevated server starts. To change it, edit the policy file and start a new session.
+- `Get-PipeRequestStatus -PipeInfo $PipeInfo -Policy` reports the policy source, mode, counts, each co-consumer with its mode, and
+  any skipped name. It is a consistency check for your script, not a security boundary.
+
+### Logs
+
+Application log, source `NamedPipe`. Entries name the command and the reason, never an argument value.
+
+| Id | Level | Meaning |
+|---|---|---|
+| 4514 | Warning | Audit: allowed to run only because of Audit mode |
+| 4515 | Warning | Enforce: request refused (first command or function and reason) |
+| 4516 | Error | Policy file invalid, unreadable or not administrator-only: everything refused |
+| 4517 | Information | Learn mode started, stopped, or refused to start |
+| 4518 | Warning | A policy entry was ignored (for example a never-allow name) |
+| 4519 | Warning | No policy file: either no policy is in force at all, or only the (unprotected) client policy is |
+| 4520 | Warning | A co-consumer named in the policy is not installed, so it is skipped |
+| 4521 | Information | A co-consumer module was loaded under its own policy |
+
+### Limits to be aware of
+
+- Audit is a measuring tool, not a boundary. Move to Enforce once the log is quiet.
+- The policy is chosen when the elevated server starts, from the consumer module the session names. A hostile process that starts
+  its own elevated session still needs the user to accept a UAC prompt, and it cannot change the policy of a session that is already
+  open.
+- Without a policy file (and without a client policy) there is no restriction; the 4519 warning is the only sign. A client policy alone is not a boundary either.
+
+### Message size
+
+`MaxMessageSize` (characters of one serialized message) defaults to 268,435,456. Most modules never send anything near that: a value
+of about 1,048,576 is a sensible limit unless you move large data. To let your own options file set it, call
+`Resolve-PipeMaxMessageSize -Value $Stored.MaxMessageSize -OptionsPath $OptionsPath` and put a non-null result into the session
+options. It honours only a real whole number from 1 to 2147483647, and only when the options file is administrator-only; otherwise
+it warns and returns `$null`, so the default stays.
 
 ## Troubleshooting
 
@@ -1586,6 +1799,16 @@ it off.
 **Cause**: A frame arrived marked for the other direction (a request where a response was expected, or the reverse). Both ends of a
 session are the same module version, so this is an anomaly rather than a version mix-up.
 **Solution**: Treat it like the other frame rejections above: keep the catch-audit record, restart the session and report it if it recurs.
+
+### "Request blocked by pipe request policy: ..." or "Function call refused: ..." (v0.20+)
+**Cause**: The server's request policy (`RequestPolicy.psd1` in the consumer module folder, or the session's `RequestPolicy`) refused the
+request. Reasons name a command or function (`command not allowed`, `command never allowed`, `function '<name>' is not in
+AllowedFunctions`, `function '<name>' is not exported by the consumer module`, `script-text request refused: this policy requires
+function-call requests`). Under Enforce each refusal is also an Application log entry (source `NamedPipe`, event id 4515); if the policy file
+itself could not be used, every request is refused and the entry is 4516.
+**Solution**: Read the log entry, then either fix the request (use a function-call request, correct the name) or add the command or
+function to `RequestPolicy.psd1` in the administrator-only module folder and start a new session. A name on the never-allow list
+cannot be added.
 
 ### Migrating from v0.2
 **Problem**: Scripts written for v0.2 call `Start-PipeServerOrClient` directly.

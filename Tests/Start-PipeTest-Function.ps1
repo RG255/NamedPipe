@@ -31,9 +31,9 @@ Function Start-PipeTest
 	)
 
 	Remove-Module -name NamedPipe -force -ErrorAction SilentlyContinue
-	# Use the DEPLOYED 0.19 by name+version (the spawned server re-resolves the module and the
-	# source dev folder is not on PSModulePath, which caused connect timeouts). Deploy 0.19 first.
-	Import-Module -Name NamedPipe -Force -RequiredVersion 0.19
+	# Use the DEPLOYED 0.21 by name+version (the spawned server re-resolves the module and the
+	# source dev folder is not on PSModulePath, which caused connect timeouts). Deploy 0.21 first.
+	Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
 	function Invoke-RequiredAction
 	{
 		<#

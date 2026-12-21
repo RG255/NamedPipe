@@ -21,8 +21,10 @@
     Accepts pipeline input. For ExitPipe requests, pass $Null or an empty string.
 
     .PARAMETER Type
-    The type of request: 'ScriptBlock' to execute commands, 'Security' to query
-    pipe access control, or 'ExitPipe' to close the connection.
+    The type of request: 'ScriptBlock' to execute commands, 'FunctionCall' to call a function of the
+    consumer module by name (0.20: the request text is only the function name and the parameters,
+    set on DataObject.Parameters as a hashtable, are passed as data and never parsed), 'Security' to
+    query pipe access control, or 'ExitPipe' to close the connection.
 
     .PARAMETER PipeInfo
     The pipe connection object containing Writer, Reader, and connection metadata.
@@ -63,6 +65,13 @@
     Sends a ScriptBlock request to execute Get-Process on the server.
 
     .EXAMPLE
+    $SendRequestParams.DataObject.Parameters = @{ Name = 'Sample'; Count = 3 }
+    $SendRequestParams.Type = 'FunctionCall'
+    $SendRequestParams.DataObject = 'Get-MyModuleThing' | Send-Request @SendRequestParams
+    Calls the function Get-MyModuleThing, exported by the consumer module the server loaded, with
+    -Name 'Sample' -Count 3 passed as data.
+
+    .EXAMPLE
     $SendRequestParams.Type = 'Security'
     $SendRequestParams.DataObject = '' | Send-Request @SendRequestParams
     Queries the pipe's security/ACL information.
@@ -89,10 +98,11 @@
 		[Allowemptystring()]
 		[String]$Request,
 		[Parameter(Mandatory,HelpMessage = 'Please supply the Type For this command')]
-		[Validateset('Security', 'ScriptBlock', 'ExitPipe', 'Disconnect', 'Handoff')]
+		[Validateset('Security', 'ScriptBlock', 'FunctionCall', 'ExitPipe', 'Disconnect', 'Handoff')]
 		[Validatescript({
 				$_ -imatch $StrSecurity -or
 				$_ -imatch $StrScriptBlock -or
+				$_ -imatch $StrFunctionCall -or
 				$_ -imatch $StrExitPipe -or
 				$_ -imatch $StrDisconnect -or
 				$_ -imatch $StrHandoff
@@ -124,6 +134,23 @@
 		if ($Private:errors -and $Private:errors.Count -gt 0)
 		{
 			$DataObject.$StrError = "Client-side syntax validation failed: $($Private:errors[0].Message)"
+			return $DataObject
+		}
+	}
+
+	# 0.20: a function-call request is a plain function name plus a parameter dictionary. Checked here as well as on the server,
+	# so a mistake is reported without a round trip.
+	If ($Type -eq $StrFunctionCall)
+	{
+		$Private:FnParams = $DataObject.$StrParameters
+		If ($Request -notmatch '^[A-Za-z_][A-Za-z0-9_\-\.]{0,127}$')
+		{
+			$DataObject.$StrError = 'Send-Request: a FunctionCall request needs the plain name of a function as its request text (no script, spaces or parameters).'
+			return $DataObject
+		}
+		If ($null -ne $Private:FnParams -and $Private:FnParams -isnot [System.Collections.IDictionary] -and $Private:FnParams -isnot [PSCustomObject])
+		{
+			$DataObject.$StrError = 'Send-Request: the Parameters of a FunctionCall request must be a hashtable, an ordered dictionary or a PSCustomObject, not text.'
 			return $DataObject
 		}
 	}

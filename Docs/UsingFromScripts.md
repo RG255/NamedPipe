@@ -161,8 +161,169 @@ elseif ($r.$StrTimedOut)   { <# server was terminated; open a new session #> }
   containing `[` or `]` is refused.
 - **0.19: messages are limited to `MaxMessageSize` characters** (default 256 M). An over-limit request or result comes back in
   `.Error`; return less or raise the option.
-- **Without a `RequestPolicy`, or with `Mode = 'Audit'`, the server runs whatever your script sends.** Never build a command from
-  input you do not trust.
+- **0.20: put a `RequestPolicy.psd1` in your module's folder.** The elevated server reads it itself (a client can only tighten it),
+  refuses a built-in never-allow list, and can accept function-call requests (`Send-Request -Type FunctionCall`) that carry a
+  function name and data instead of script text. See "Writing a request policy for your own module" below.
+- **Without a policy file or `RequestPolicy`, or with `Mode = 'Audit'`, the server runs whatever your script sends.** Never build a
+  command from input you do not trust.
+
+**Security.** Enforcing a request policy is the consumer's responsibility. No `RequestPolicy.psd1` means the elevated server runs whatever the client sends; `Mode = 'Audit'` only logs (4514); only `Mode = 'Enforce'` in an administrator-only policy file refuses (4515). Ship Enforce, and move from Audit once the log shows no 4514. NamedPipe cannot enforce a policy for a consumer that ships none or ships Audit.
+
+## Writing a request policy for your own module (0.20+; co-consumers 0.21+)
+
+NamedPipe is a library: the elevated server runs what the connected client sends. A request policy narrows that to the few things
+your module needs. From 0.20 the policy lives in a file inside **your module's own folder**, read by the **elevated server**, so the
+standard-user client cannot supply, loosen or switch it off.
+
+### The file
+
+Create `RequestPolicy.psd1` next to your module manifest, in the folder you install for all users (Program Files). It is a data file
+(no code runs when it is read):
+
+```powershell
+@{
+    SchemaVersion         = 1
+    Mode                  = 'Audit'                 # 'Audit' logs what would be refused; 'Enforce' refuses it
+    AllowedFunctions      = @('Get-MyThing', 'Set-MyThing')   # functions your module exports (function-call requests)
+    AllowedCommands       = @()                     # commands for script-text requests; leave empty if you have none
+    RequireFunctionCalls  = $true                   # refuse every script-text request
+    AllowComputedArguments = $false                 # $true only permits interpolated strings in arguments
+    CoConsumers           = @()                     # 0.21: other modules this session may also serve (see Co-consumers)
+}
+```
+
+- Names are plain: letters, digits, `_`, `-`, `.`. No wildcards, paths or spaces. At most 500 entries; the file must be under 1 MiB.
+- `Mode` missing means `Enforce`. Any key not listed above makes the file invalid.
+- Commands on the built-in never-allow list (below) are dropped from the file with a log entry; a file cannot allow them.
+
+### What the server does with it
+
+| Situation | Result |
+|---|---|
+| No file, and the client set no policy | Today's behaviour (runs whatever the client sends). One Warning, event 4519, so it is visible. |
+| No file, but the client set a policy | The client's policy is used as sent, with one Warning (4519): a client policy is not a boundary, because the client can change or drop it. |
+| File valid, `Mode = 'Audit'` | Nothing is blocked; each request the policy would refuse writes event 4514. |
+| File valid, `Mode = 'Enforce'` | Requests outside the policy are refused before they run; event 4515. |
+| File present but invalid, unreadable, or in a folder a standard user can write | **Everything is refused**, event 4516. A broken Enforce policy never falls back to "allow". |
+| The client also passes `RequestPolicy` in its options | May only tighten: Enforce wins, lists are intersected, `RequireFunctionCalls` is true if either says so. It can never loosen the file. |
+
+The file is read once, when the elevated server starts; the start-up check already requires your module folder (every file in it, and
+every folder above it) to be administrator-only, so the policy file is covered by that check. Edit it, reinstall, and start a new
+session to apply a change.
+
+### Never-allow list
+
+These are refused before any allowlist is consulted and cannot be allowed by any policy: `Invoke-Expression` / `iex`, `Add-Type`,
+`Invoke-Command` / `icm`, `Start-Job` / `sajb`, `Start-ThreadJob`, `Import-Module` / `ipmo`, `powershell`, `pwsh`, `cmd` (with or
+without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). The check looks at the leaf of a path
+(`C:\x\iex.exe`), a module-qualified name, and follows aliases. Dynamic scriptblock creation, member and type expressions,
+sub-expressions, `&` and `.` invocation, assignments and redirections are refused by the policy's default-deny syntax check whether
+or not they name a command.
+
+### Function-call requests (recommended)
+
+The safest policy removes script text altogether. The client sends only a function **name** and a hashtable of parameters as data:
+
+```powershell
+$SendRequestParams.DataObject.Parameters = @{ Name = 'Sample'; Count = 3 }
+$SendRequestParams.Type = 'FunctionCall'
+$SendRequestParams.DataObject = 'Get-MyThing' | Send-Request @SendRequestParams
+```
+
+The elevated server looks the name up **only** among the functions exported by the verified, administrator-only consumer module (not
+the session scope, other modules, aliases or paths), checks it against `AllowedFunctions`, checks that every parameter key is a
+declared parameter of that function, and calls it by splatting. Nothing the client sends is parsed as PowerShell. A parameter named
+`Data` receives the request's data object. Set `RequireFunctionCalls = $true` and no script-text request is accepted at all; the
+script-text path remains available for third parties that do not use it.
+
+**The limit of this model.** A listed function is trusted code that runs elevated with whatever the client puts in its parameters.
+The policy cannot make a function safe. Consumer-author checklist, for every function you list:
+
+1. Treat every parameter as hostile. Validate it: `[ValidateSet()]`, `[ValidatePattern()]`, `[ValidateRange()]`, typed parameters
+   (`[int]`, `[guid]`), and for paths resolve them and check they stay inside the folder you expect.
+2. Never pass a parameter value to `Invoke-Expression`, `[scriptblock]::Create()`, `Add-Type`, `Start-Process`, `& $value`, `cmd /c`
+   or `powershell -Command`, or build a command string from it.
+3. Do not accept a scriptblock, a command name, or a file to run as a parameter.
+4. Keep the list short; a function that does a lot (a general "run this action by name" function) is a back door.
+5. Return data, not secrets you do not need to return; do not echo parameter values into logs.
+6. Install the module in an administrator-only location; the elevated server refuses a module in any other folder.
+
+### Generating a starting list
+
+- **Learn mode (administrator-started, time-bounded).** From an elevated prompt run `Enable-PipeRequestLearning -ModuleFolder
+  '<your module folder>' -Hours 24`. It writes `RequestPolicy.learn.psd1` (one key, `Until`, at most 14 days ahead) into your
+  administrator-only module folder. The next elevated server started from that folder records only the **names** of commands and
+  functions it is sent (never arguments, never never-allow names) into `RequestPolicy.learned.psd1`, merging with earlier sessions
+  and never blocking anything. It writes nothing outside the window. `-Stop` removes the switch. Review the learned file, copy what
+  you accept into `RequestPolicy.psd1`, and test. Learn mode never overwrites `RequestPolicy.psd1`, never turns on Enforce, and is
+  refused while an Enforce policy is in force. A standard-user client cannot turn it on: only a file in the administrator-only
+  folder does.
+- **Static scan.** `Get-PipeRequestCommand -ConsumerRoot '<your source folder>'` reads your scripts (no code runs) and lists the
+  command names and function names they send, plus anything it could not read statically (`Dynamic`) and anything on the never-allow
+  list (`NeverAllowed`).
+
+### Co-consumers: one session for several modules (0.21+)
+
+**Trust.** A co-consumer is trusted with the primary session's elevated process: anything it exports and lists in its own `AllowedFunctions` runs elevated. List only modules you trust and ship. The stricter-Mode rule applies to script text, but each function is judged by its own module's policy, so the weakest listed policy is the weakest link for its functions.
+
+A session loads one module (`ModuleToLoad`). If a workflow needs functions from a second module too (for example a module that
+unlocks something and a module that uses it), name the second module in your policy file instead of opening a second elevated
+session:
+
+```powershell
+@{
+    Mode             = 'Enforce'
+    AllowedFunctions = @('Get-MyThing')
+    CoConsumers      = @('OtherModule')     # module names only: no paths, versions or wildcards (at most 20)
+}
+```
+
+- The list is read **only from the administrator-only policy file of the module the client named**. A client cannot add a
+  co-consumer through the session options, and a co-consumer's own `CoConsumers` list is not followed (no chaining).
+- At server start each name is resolved like the primary module (installed copies the server can see, the version in the module's
+  `LiveVersion.psd1` first, else the newest), must sit in an administrator-only folder, and must have **its own valid
+  `RequestPolicy.psd1`**. Only then is it imported (event 4521). A module with no usable policy is not imported and none of its
+  functions can be called (event 4516); the rest of the session carries on.
+- A name that is not installed is logged (event 4520) and skipped. Both modules stay optional: neither needs the other to be present.
+- A function-call request is looked up among the exports of the primary module and every loaded co-consumer. A name exported by more
+  than one is **refused as ambiguous**. A co-consumer's function runs only if its **own** `AllowedFunctions` lists it, judged by its
+  **own** `Mode`. The never-allow list applies to all.
+- Script-text requests are judged by the primary's `AllowedCommands`. When the session holds several modules the stricter setting
+  wins: `Enforce` if any of them enforces, and `RequireFunctionCalls` if any of them requires it.
+- The set is fixed when the elevated server starts. To change it, edit the policy file and start a new session.
+- `Get-PipeRequestStatus -PipeInfo $PipeInfo -Policy` reports the policy source, mode, counts, each co-consumer with its mode, and
+  any skipped name. It is a consistency check for your script, not a security boundary.
+
+### Logs
+
+Application log, source `NamedPipe`. Entries name the command and the reason, never an argument value.
+
+| Id | Level | Meaning |
+|---|---|---|
+| 4514 | Warning | Audit: allowed to run only because of Audit mode |
+| 4515 | Warning | Enforce: request refused (first command or function and reason) |
+| 4516 | Error | Policy file invalid, unreadable or not administrator-only: everything refused |
+| 4517 | Information | Learn mode started, stopped, or refused to start |
+| 4518 | Warning | A policy entry was ignored (for example a never-allow name) |
+| 4519 | Warning | No policy file: either no policy is in force at all, or only the (unprotected) client policy is |
+| 4520 | Warning | A co-consumer named in the policy is not installed, so it is skipped |
+| 4521 | Information | A co-consumer module was loaded under its own policy |
+
+### Limits to be aware of
+
+- Audit is a measuring tool, not a boundary. Move to Enforce once the log is quiet.
+- The policy is chosen when the elevated server starts, from the consumer module the session names. A hostile process that starts
+  its own elevated session still needs the user to accept a UAC prompt, and it cannot change the policy of a session that is already
+  open.
+- Without a policy file (and without a client policy) there is no restriction; the 4519 warning is the only sign. A client policy alone is not a boundary either.
+
+### Message size
+
+`MaxMessageSize` (characters of one serialized message) defaults to 268,435,456. Most modules never send anything near that: a value
+of about 1,048,576 is a sensible limit unless you move large data. To let your own options file set it, call
+`Resolve-PipeMaxMessageSize -Value $Stored.MaxMessageSize -OptionsPath $OptionsPath` and put a non-null result into the session
+options. It honours only a real whole number from 1 to 2147483647, and only when the options file is administrator-only; otherwise
+it warns and returns `$null`, so the default stays.
 
 ## Common pitfalls
 

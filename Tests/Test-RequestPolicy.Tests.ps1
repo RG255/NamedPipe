@@ -112,7 +112,7 @@ Describe 'Test-RequestPolicy - policy behaviour' {
 	}
 
 	It 'reports a clear reason on rejection' {
-		(Test-RequestPolicy -Request "Add-Type -X 'y'" -Policy $Script:Policy).Reason | Should -Match 'command not allowed'
+		(Test-RequestPolicy -Request "Add-Type -X 'y'" -Policy $Script:Policy).Reason | Should -Match 'command never allowed'
 	}
 
 	It 'rejects a malformed request as a parse error, not a crash' {

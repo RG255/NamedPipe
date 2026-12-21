@@ -1,5 +1,98 @@
 # NamedPipe Changelog
 
+## Version 0.21 - 2026-12-18 (supersedes 0.20; live since 2026-12-19)
+
+Theme: co-consumer sessions - one elevated session serves the primary consumer module plus modules it names, each under its own policy.
+
+### Added
+
+- **`CoConsumers` key in `RequestPolicy.psd1`** (a list of module names, at most 20; no paths, wildcards or versions; `NamedPipe` is
+  refused; duplicates dropped). Read only from the administrator-only policy file of the module named in the client's `ModuleToLoad`;
+  a client policy cannot add one and a co-consumer's own `CoConsumers` list is not followed. The list is read once at server start.
+- **`Resolve-PipeCoConsumer` (internal).** For each name: finds the installed copy (the version in `LiveVersion.psd1` first, else the
+  newest; an elevated server prefers a copy in an administrator-only folder), applies the same checks as the primary
+  (`Resolve-PipeServerModule`, administrator-only folder for an elevated server), requires the co-consumer's own valid
+  `RequestPolicy.psd1`, then imports it in the server. Not installed: event 4520, skipped. No, invalid or non-admin-only policy: event
+  4516, not imported. Loaded: event 4521.
+- **Function-call resolution** looks among the primary's exports and each loaded co-consumer's exports. A name exported by more than
+  one module is refused as ambiguous. A co-consumer's function runs only if its own `AllowedFunctions` lists it, under its own
+  `Mode`; refusal text carries `[co-consumer Name]`. The never-allow list applies to all.
+- **Stricter setting wins** for script text: Enforce if any loaded module enforces, `RequireFunctionCalls` if any requires it.
+- **Events 4520 (Warning, co-consumer not installed) and 4521 (Information, co-consumer loaded).** 4514-4519 are reused with the
+  co-consumer name in the message.
+- **Health command `POLICY`** and **`Get-PipeRequestStatus -Policy`**: policy source, mode, counts, each co-consumer with its mode and
+  skipped names. Counts, modes and names only; a consistency check, not a boundary.
+- Tests: `Tests\CoConsumer021.Tests.ps1`.
+
+### Documentation (2026-12-21, no code change)
+
+- New USERGUIDE section "Security: enforcing a request policy is your responsibility" (no policy = unrestricted, Audit only logs 4514, Enforce refuses 4515; the consumer must ship an administrator-only Enforce policy), linked from "Running as Administrator" and "Writing a request policy"; short forms in README and Docs\UsingFromScripts.md; trust warning under Co-consumers.
+
+### Limits
+
+- The co-consumer set is fixed when the elevated server starts; a change needs a new session.
+- Learn mode records the primary module only.
+- The client policy tightens only the primary's policy; a co-consumer is governed by its own file alone.
+
+## Version 0.20 - 2026-12-18 (supersedes 0.19)
+
+Theme: the request policy moves to the elevated server and the consumer's own folder; function-call requests; learn mode; logging.
+
+### Added
+
+- **Server-side `RequestPolicy.psd1`.** Read once at elevated server start from the consumer module's folder (data only, via
+  `Import-PowerShellDataFile`). Keys: `SchemaVersion`, `Mode` (`Audit` / `Enforce`, missing means Enforce), `AllowedCommands`,
+  `AllowedFunctions`, `AllowComputedArguments`, `RequireFunctionCalls`. A client `RequestPolicy` may only tighten it (Enforce wins,
+  lists intersect). No file and no client policy: today's behaviour, with a Warning (4519). A file that is invalid, unreadable or
+  not administrator-only: every request refused (4516). The start-up folder check already covers the file.
+- **Built-in never-allow list**, applied before any allowlist and not removable by a file: `Invoke-Expression`/`iex`, `Add-Type`,
+  `Invoke-Command`/`icm`, `Start-Job`/`sajb`, `Start-ThreadJob`, `Import-Module`/`ipmo`, `powershell`, `pwsh`, `cmd`, and any
+  `-EncodedCommand` (including abbreviations). Path leaves, module-qualified names and aliases are resolved first. The policy
+  check already refused member, type, convert, scriptblock, sub-expression, `&`, `.`, assignment, redirection and pipeline-chain
+  constructs by node type; tests now prove it.
+- **Function-call requests**: `Send-Request -Type FunctionCall`. The request is a function name, the parameters are data. The server
+  looks the name up only among the functions the verified consumer module exports, checks `AllowedFunctions`, checks every
+  parameter key against the function's declared parameters, and splats. `RequireFunctionCalls = $true` refuses all script text.
+- **Learn mode**: `Enable-PipeRequestLearning` (administrator, time-bounded, 14 days at most) writes `RequestPolicy.learn.psd1` in the
+  consumer's administrator-only folder. While the window is open the server records command and function names (never arguments,
+  never never-allow names) into `RequestPolicy.learned.psd1`, blocks nothing, and never touches `RequestPolicy.psd1`. Refused
+  while an Enforce policy is in force.
+- **`Get-PipeRequestCommand`**: static scan of a consumer's scripts for the commands and functions they send.
+- **`Resolve-PipeMaxMessageSize`**: reads a `MaxMessageSize` value from a consumer's options safely (a real whole number from 1 to
+  2147483647, only from an administrator-only file; otherwise a warning and `$null`).
+- **Event Log** (source `NamedPipe`): 4515 refusal under Enforce, 4516 policy load failure, 4517 learn start/stop/refused, 4518
+  ignored entry, 4519 no policy. 4514 (Audit) is unchanged. Entries carry command names and reasons, never arguments.
+- `Tests\Policy020.Tests.ps1`.
+
+### Changed
+
+- `Add-Type` and the other never-allow names now report `command never allowed` rather than `command not allowed`.
+- The default `MaxMessageSize` is unchanged (268,435,456). Measured largest legitimate messages in this module's own tests are
+  under 100 KB; about 1,048,576 is a sensible per-consumer value.
+
+### Fixed
+
+- **A session that had read from the pipe could not be passed to `Start-PipeServerOrClient -SerialData` (present since 0.19).** The
+  bounded line reader kept its 64 K buffers as a property on the `StreamReader`, so serialising the session (as a reconnect or a
+  hand-off script does with `ConvertTo-Serial`) produced about 1.7 million characters, which is split into chunks; a chunk list is not
+  a valid `-SerialData` string and the call failed with "The input is not a valid Base-64 string". The state is now kept beside the
+  reader in a weak table and adds no property to it; a session serialises to about 18,000 characters again. `Tests\Serialise020.Tests.ps1`.
+- `Send-Data` now writes a catch-audit entry when sending fails (for example a write to a pipe writer that is already closed). The
+  error was already returned to the caller in `.Error`; it was just not recorded.
+- `Tests\Start-PipeTest.ps1` passes the session to the reconnect as one UTF-8 string without chunking.
+
+### Tests
+
+- The admin-only tree tests no longer assume the account that owns the temp folder. `Tests\TestFixtureTrust.ps1` trusts, for those
+  tests only, the accounts that hold rights on the fixture folder and its parents (never Everyone, Users or Authenticated Users), so
+  they pass for a standard user, an administrator or a profile owned by another account. Production trust rules are unchanged.
+
+- Audit019.Tests.ps1 now runs with a throwaway ProgramData: its re-imported forced copies sent on a pipe whose server had gone, and since Send-Data audits that failure the entries reached the real catch-audit log. Serialise020.Tests.ps1 asserts the real Send-Data entry is written, into a throwaway folder.
+
+### Not changed
+
+- The elevated-start folder checks, frame format and nonce handover are as in 0.19.
+
 ## Version 0.19 - 2026-12-16 (supersedes 0.18)
 
 Theme: what an elevated server may load, which account a pipe is granted to, and how much a peer can make the other end buffer.

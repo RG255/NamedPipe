@@ -16,12 +16,15 @@ BeforeAll {
 	$Script:Manifest = Join-Path -Path $Script:ModulePath -ChildPath 'NamedPipe.psd1'
 	Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
 	Import-Module $Script:Manifest -Force
-	$Global:NPTrusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+	$Global:NPTrusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 	Mock Write-MyCatchAudit { } -ModuleName NamedPipe
 	Mock Get-MyTrustedSid { $Global:NPTrusted } -ModuleName NamedPipe
 
 	$Script:Root = Join-Path ([System.IO.Path]::GetTempPath()) ('np019p-' + [guid]::NewGuid().ToString('N'))
 	$Script:SavedModulePath = $env:PSModulePath
+	. (Join-Path $PSScriptRoot 'TestFixtureTrust.ps1')
+	# Whoever holds rights on the temp folder and its parents (this account, another account running the tests, a profile owned by another SID) is trusted for these tests only.
+	$Global:NPTrusted = @($Global:NPTrusted) + @(Get-FixtureTrustedSid -Path $Script:Root)
 
 	function New-TestFile {
 		[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper that only creates throwaway files for one test.')]
@@ -53,6 +56,13 @@ AfterAll {
 }
 
 Describe 'Test-ServerCodePathTrusted checks every file and folder' {
+	It 'passes a clean tree when an account other than the current user holds rights on the fixture''s parent' {
+		$null = New-Item -ItemType Directory -Path $Script:Root -Force
+		$null = & "$env:SystemRoot\System32\icacls.exe" $Script:Root /grant '*S-1-5-32-559:(M)'
+		$Global:NPTrusted = @($Global:NPTrusted) + @(Get-FixtureTrustedSid -Path $Script:Root)
+		$Dir = New-Tree 'foreign-parent'
+		Find-In $Dir | Should -BeNullOrEmpty
+	}
 	It 'passes a clean tree' {
 		$Dir = New-Tree 'clean'
 		Find-In $Dir | Should -BeNullOrEmpty
