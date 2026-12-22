@@ -52,9 +52,9 @@ Describe 'Resolve-PipeServerModule' {
 	BeforeAll {
 		$Script:FirstCopy = New-TestModule $Script:PathA 'NPCons' '1.0'
 		$Script:SecondCopy = New-TestModule $Script:PathB 'NPCons' '1.0'
-		$Script:Match = New-TestModule $Script:PathA 'NPReqOk' '1.0' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }"
+		$Script:Match = New-TestModule $Script:PathA 'NPReqOk' '1.0' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.22' }"
 		$Script:Mismatch = New-TestModule $Script:PathA 'NPReqOld' '1.0' -Required ("@{{ ModuleName = 'NamedPipe'; RequiredVersion = '{0}' }}" -f '9.9')
-		$Script:OtherNP = New-TestModule (Join-Path $Script:Root 'C') 'NamedPipe' '0.21'
+		$Script:OtherNP = New-TestModule (Join-Path $Script:Root 'C') 'NamedPipe' '0.22'
 		$env:PSModulePath = $Script:PathA + ';' + $Script:PathB + ';' + $Script:SavedModulePath
 		$Script:Resolve = {
 			param($Mtl, [switch]$Elevated, [switch]$Allow)
@@ -71,14 +71,14 @@ Describe 'Resolve-PipeServerModule' {
 		$R.Path | Should -BeNullOrEmpty
 	}
 	It 'imports nothing further for NamedPipe by name and version (no second import)' {
-		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.21' }).Path | Should -BeNullOrEmpty
+		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.22' }).Path | Should -BeNullOrEmpty
 	}
 	It 'imports nothing further for NamedPipe by the path of this copy' {
-		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:Manifest }).Path | Should -BeNullOrEmpty
+		(Resolve-It @{ Name = 'NamedPipe'; Version = '0.22'; Path = $Script:Manifest }).Path | Should -BeNullOrEmpty
 	}
 	It 'refuses a different NamedPipe version or copy' {
-		{ Resolve-It @{ Name = 'NamedPipe'; Version = '9.9' } } | Should -Throw '*this session runs 0.21*'
-		{ Resolve-It @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:OtherNP } } | Should -Throw '*different NamedPipe copy*'
+		{ Resolve-It @{ Name = 'NamedPipe'; Version = '9.9' } } | Should -Throw '*this session runs 0.22*'
+		{ Resolve-It @{ Name = 'NamedPipe'; Version = '0.22'; Path = $Script:OtherNP } } | Should -Throw '*different NamedPipe copy*'
 	}
 	It 'resolves a name and version to the first full path on PSModulePath' {
 		(Resolve-It @{ Name = 'NPCons'; Version = '1.0' }).Path | Should -Be $Script:FirstCopy
@@ -369,8 +369,8 @@ Describe 'Live server: planted module copy and size limits' -Tag 'Integration' {
 	BeforeAll {
 		$Plant = Join-Path $Script:Root 'plant'
 		$Script:Marker = Join-Path $Script:Root 'planted-ran.txt'
-		$null = New-TestModule $Plant 'NamedPipe' '0.21' -Body "Set-Content -LiteralPath '$($Script:Marker)' -Value 'ran'"
-		$null = New-TestModule $Plant 'NPLive' '1.0' -Body 'function Get-NPLiveAnswer { 42 }' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }"
+		$null = New-TestModule $Plant 'NamedPipe' '0.22' -Body "Set-Content -LiteralPath '$($Script:Marker)' -Value 'ran'"
+		$null = New-TestModule $Plant 'NPLive' '1.0' -Body 'function Get-NPLiveAnswer { 42 }' -Required "@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.22' }"
 		$env:PSModulePath = $Plant + ';' + $Script:SavedModulePath
 		$Script:Live = $false
 		try
@@ -455,7 +455,7 @@ Describe 'Live server: over-long first line' -Tag 'Integration' {
 # Must stay last: it replaces the loaded module.
 Describe 'Live server: elevated branch of the bootstrap (forced in a copy)' -Tag 'Integration' {
 	BeforeAll {
-		$Copy = Join-Path $Script:Root 'forced\NamedPipe\0.21'
+		$Copy = Join-Path $Script:Root 'forced\NamedPipe\0.22'
 		$null = New-Item -ItemType Directory -Path $Copy -Force
 		Get-ChildItem -LiteralPath $Script:ModulePath -Exclude '.git', 'Tests', 'Examples' | Copy-Item -Destination $Copy -Recurse -Force
 		$Script:ServerFile = Join-Path $Copy 'FunctionsWindows\Start-PipeServerOrClient.ps1'
@@ -464,6 +464,8 @@ Describe 'Live server: elevated branch of the bootstrap (forced in a copy)' -Tag
 		$Script:Patched = $Forced -cne $Text
 		# The copy sits in a user-writable temp folder, which the own-folder check would (rightly) refuse; its own tests are below.
 		$Forced = $Forced.Replace('@(& $Private:CheckFolder ([IO.Path]::GetDirectoryName($PSScriptRoot)))', '@()')
+		# The machine-wide registry switch is read from HKLM, which a test cannot set: the copy treats it as set (the real read is covered by a source check in Review022.Tests.ps1).
+		$Forced = $Forced.Replace('([Microsoft.Win32.Registry]::GetValue(''HKEY_LOCAL_MACHINE\SOFTWARE\NamedPipe'', ''AllowUntrustedModulePath'', 0) -eq 1)', '$true')
 		[System.IO.File]::WriteAllText($Script:ServerFile, $Forced, [System.Text.UTF8Encoding]::new($true))
 		Remove-Module -Name NamedPipe -Force
 		Import-Module (Join-Path $Copy 'NamedPipe.psd1') -Force
@@ -540,13 +542,15 @@ Describe 'Live server: elevated branch of the bootstrap (forced in a copy)' -Tag
 # unless the override switch is given. Must stay last: it replaces the loaded module.
 Describe 'Live server: own-folder check in the elevated bootstrap (forced in a copy)' -Tag 'Integration' {
 	BeforeAll {
-		$Copy = Join-Path $Script:Root 'forced-own\NamedPipe\0.21'
+		$Copy = Join-Path $Script:Root 'forced-own\NamedPipe\0.22'
 		$null = New-Item -ItemType Directory -Path $Copy -Force
 		Get-ChildItem -LiteralPath $Script:ModulePath -Exclude '.git', 'Tests', 'Examples' | Copy-Item -Destination $Copy -Recurse -Force
 		$ServerFile = Join-Path $Copy 'FunctionsWindows\Start-PipeServerOrClient.ps1'
 		$Text = [System.IO.File]::ReadAllText($ServerFile)
 		$Forced = $Text -replace '(?m)^(\s*)\$Private:Elevated = \(\[Security.*$', '$1$$Private:Elevated = $$true'
 		$Script:PatchedOwn = $Forced -cne $Text
+		# The machine-wide registry switch is read from HKLM, which a test cannot set: the copy treats it as set (the real read is covered by a source check in Review022.Tests.ps1).
+		$Forced = $Forced.Replace('([Microsoft.Win32.Registry]::GetValue(''HKEY_LOCAL_MACHINE\SOFTWARE\NamedPipe'', ''AllowUntrustedModulePath'', 0) -eq 1)', '$true')
 		[System.IO.File]::WriteAllText($ServerFile, $Forced, [System.Text.UTF8Encoding]::new($true))
 		Remove-Module -Name NamedPipe -Force
 		Import-Module (Join-Path $Copy 'NamedPipe.psd1') -Force

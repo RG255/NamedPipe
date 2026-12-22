@@ -1,4 +1,4 @@
-# Using NamedPipe from a script
+﻿# Using NamedPipe from a script
 
 A practical guide for script authors. Use NamedPipe when a non-elevated script needs to run something elevated without
 relaunching itself: `Start-PipeSession` spawns a separate (optionally administrator) PowerShell process and gives you a
@@ -167,6 +167,8 @@ elseif ($r.$StrTimedOut)   { <# server was terminated; open a new session #> }
 - **Without a policy file or `RequestPolicy`, or with `Mode = 'Audit'`, the server runs whatever your script sends.** Never build a
   command from input you do not trust.
 
+**Fail closed (0.22).** Pass `RequestPolicy = @{ RequirePolicyFile = $true }` in the session options and a missing `RequestPolicy.psd1` makes the server refuse everything (4516) instead of running it; with a file present it changes nothing. Prefer function calls to script text.
+
 **Security.** Enforcing a request policy is the consumer's responsibility. No `RequestPolicy.psd1` means the elevated server runs whatever the client sends; `Mode = 'Audit'` only logs (4514); only `Mode = 'Enforce'` in an administrator-only policy file refuses (4515). Ship Enforce, and move from Audit once the log shows no 4514. NamedPipe cannot enforce a policy for a consumer that ships none or ships Audit.
 
 ## Writing a request policy for your own module (0.20+; co-consumers 0.21+)
@@ -288,6 +290,7 @@ session:
 - A function-call request is looked up among the exports of the primary module and every loaded co-consumer. A name exported by more
   than one is **refused as ambiguous**. A co-consumer's function runs only if its **own** `AllowedFunctions` lists it, judged by its
   **own** `Mode`. The never-allow list applies to all.
+- Shared helper names (0.22): a co-consumer may export a name another loaded module already exports only if it is a function whose definition text is exactly the same (the vendored CommonScripts helpers such as `Enable-MyCatchAudit` that VHDTools and VaultTools both carry). Any difference, or a cmdlet, alias or policy-allowed name, refuses the co-consumer (4516, naming the command and both SHA-256 hashes). Both modules must carry the same CommonScripts version (the deploy's Sync keeps them in step). The copy already loaded runs in script text; function calls to a shared name are still refused as ambiguous.
 - Script-text requests are judged by the primary's `AllowedCommands`. When the session holds several modules the stricter setting
   wins: `Enforce` if any of them enforces, and `RequireFunctionCalls` if any of them requires it.
 - The set is fixed when the elevated server starts. To change it, edit the policy file and start a new session.

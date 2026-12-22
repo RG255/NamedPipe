@@ -128,6 +128,16 @@
 		throw 'Start-PipeSession: A fatal error has occurred, cannot continue!'
 	}
 
+	# Step 8b (0.22): the server opens its health pipe only after it has loaded the policy and any co-consumers, so wait (at most 10 s,
+	# best effort) until it answers; a Test-PipeSession right after this call is then reliable.
+	$Private:ReadyPipeInfo = $Private:ServerClientParams.$StrPipeInfo
+	If ($Private:ReadyPipeInfo.$StrPipe -and $Private:ReadyPipeInfo.$StrPipe.IsConnected)
+	{
+		$Private:ReadyDeadline = [DateTime]::UtcNow.AddSeconds(10)
+		While (-not (Test-PipeSession -PipeInfo $Private:ReadyPipeInfo -TimeoutMs 500) -and [DateTime]::UtcNow -lt $Private:ReadyDeadline)
+		{ Start-Sleep -Milliseconds 200 }
+	}
+
 	# Step 9: Return both parameter objects
 	[Ordered]@{
 		$StrServerClientParams = $Private:ServerClientParams

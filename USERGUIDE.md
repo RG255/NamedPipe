@@ -1,4 +1,4 @@
-# NamedPipe Module v0.21 - User Guide
+﻿# NamedPipe Module v0.22 - User Guide
 
 For a short, practical guide to the session patterns and pitfalls when calling NamedPipe from your own scripts, see
 [Docs/UsingFromScripts.md](Docs/UsingFromScripts.md). This guide is the full reference.
@@ -21,6 +21,7 @@ The NamedPipe module provides Inter-Process Communication (IPC) between PowerShe
 - **Direction-marked frames, server-process check and nonce handover (0.18)** - a request frame is never accepted as a response; the client confirms the pipe is served by the process it started before sending the nonce; an elevated server takes the nonce over the pipe; a request policy can run in Audit mode first
 - **Safer loading, identities and limits (0.19)** - an elevated server loads only from administrator-only folders, by full path; access identities are resolved by their full name; pipe lines and messages have a size limit
 - **Server-side request policy, function-call requests and learn mode (0.20)** - the elevated server reads `RequestPolicy.psd1` from the consumer's administrator-only folder (a client can only tighten it); a built-in never-allow list; requests that carry only a function name and data; learn mode and a scanning tool to build the allowlist; refusals logged. See "Writing a request policy for your own module"
+- **Review fixes and fail-closed option (0.22)** - provider-qualified variables and a trailing `&` refused in script text; longer never-allow list; the server no longer runs a consumer ScriptBlock from `RedactPattern`; `AllowUntrustedModulePath` needs a machine-wide registry value; co-consumers cannot shadow the primary; `RequirePolicyFile = $true` refuses everything when no policy file exists. See "What's New in v0.22" and "Security"
 - **Co-consumer sessions (0.21)** - the consumer's `RequestPolicy.psd1` can name other modules (`CoConsumers`) that one elevated session also serves, each only under its own policy file; new events 4520-4521; `Get-PipeRequestStatus -Policy`. See "Co-consumers"
 - Built-in debug output at multiple verbosity levels
 - **FunctionExportTable** - internal functions are no longer exported by default
@@ -355,6 +356,19 @@ Options (set through `Start-PipeSession -Options`, like the others in the Config
 What is not checked automatically: a client that connects to an existing server by name (a hand-off, or a hand-built connection) does
 not know which process to expect and skips the server check.
 
+### What's New in v0.22 (fixes from two external reviews of 0.21)
+
+| Area | What 0.22 does |
+|------|----------------|
+| Script text | A provider-qualified variable (`${C:\file}`, `$env:NAME`, `$function:Name`) is refused: it reads a file or changes state without naming a command. A trailing `&` (background job, PowerShell 7) is refused. Avoid script text where you can; use function calls. |
+| Never-allow list | Adds `Start-Process`, `New-Object`, `Set-Alias`, `New-Alias` (and their aliases), `wscript`, `cscript`, `mshta`, `rundll32` and `regsvr32`. |
+| Fail closed | Client policy key `RequirePolicyFile = $true`: if the consumer module ships no `RequestPolicy.psd1`, the server refuses every request (4516) instead of running them. See "Security". |
+| Start options | `RedactPattern` bit 4 (`Command`) is no longer run by the server. `AllowUntrustedModulePath` is honoured by an elevated server only when an administrator has set the machine-wide DWORD `AllowUntrustedModulePath = 1` under `HKLM\SOFTWARE\NamedPipe`; otherwise it is ignored with a warning. |
+| Co-consumers | A co-consumer that exports a name the primary exports or allows, or that an earlier co-consumer exports, is refused (4516) and removed again, unless the shared name is a function with exactly the same definition text in both modules (vendored CommonScripts helpers); the copy already loaded then runs. Both modules must carry the same CommonScripts version. An Enforce co-consumer no longer changes how the primary's own function calls are judged; script text is judged by the stricter policy. |
+| Health pipe | The server checks the listener it stops belongs to its own process before sending the token. |
+| Start | `Start-PipeSession` waits briefly (best effort, at most 10 seconds) until the session answers. |
+| Loader | The manifest is found beside the loader, so a copy extracted into a folder with another name imports. |
+
 ### What's New in v0.21 (co-consumer sessions)
 
 | Area | What 0.21 does |
@@ -412,6 +426,16 @@ use shows no 4514.
 Threat model: malware running as the current user that injects into, or connects to, an already running elevated session. A policy
 limits what such a process can make the elevated side do. Theft of the administrator password is out of scope. See "Writing a request
 policy for your own module" for the file format and the checklist.
+**Requiring a policy file (0.22).** To make a missing policy a refusal instead of a warning, pass a client policy in the session options:
+
+```powershell
+$Options['RequestPolicy'] = @{ RequirePolicyFile = $true }
+```
+
+With no `RequestPolicy.psd1` in the consumer module folder the server then refuses everything (4516). With a file present the key changes nothing (an Audit file stays Audit). Consumers that ship a policy file should set it so a lost file cannot silently open the session.
+
+**Script text.** Prefer `-Type FunctionCall`. If you send script text, the policy still cannot catch everything an allowed command can do; 0.22 closes the drive-qualified variable form (`${C:\file}`, `$env:X`, `$function:X`) and a trailing `&`, but treat script text as the weaker path.
+
 ## Architecture
 
 The module uses a client-server architecture over Windows Named Pipes:
@@ -452,7 +476,7 @@ The `$Str*` variables (e.g., `$StrInfoDisplay`, `$StrChunkSize`) are string cons
 ```powershell
 # Step 1: Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22
 
 # Step 2: Capture bound parameters and start session
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -723,7 +747,7 @@ Param (
 ```powershell
 # 1. Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22
 
 # 2. Capture bound parameters
 $Private:MyBoundParameters = $PSCmdlet.MyInvocation.BoundParameters
@@ -855,7 +879,7 @@ $PipeOptions['RedactPattern'] = @{ Option = 1 }   # built-in scrubbing only (rec
 |---|---|
 | 1 | Built-in: tests each QUOTED VALUE in the request text as a whole for structural base64 validity, gated by `RedactPotentialSecrets` - see the dedicated section below. Prior to v0.15 this was a blind regex ("any 40+ character run of `[A-Za-z0-9+/=]`"); that version is gone. |
 | 2 | Consumer regex: redacts matches of `Pattern` (a regex string) |
-| 4 | Consumer command: runs `Command` (a ScriptBlock) on each echo line |
+| 4 | No longer run (0.22): a start option never causes code to run in the elevated server; the bit is ignored |
 
 Bits combine additively (e.g. `3` = built-in + regex). Each step receives the output of the
 previous step. The VHD module defaults to `@{ Option = 1 }`.
@@ -1289,7 +1313,7 @@ When your module depends on NamedPipe (via `RequiredModules` in your psd1), the 
 # VHD.psd1
 @{
     RequiredModules = @(
-        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }
+        @{ ModuleName = 'NamedPipe'; RequiredVersion = '0.22' }
     )
 }
 ```
@@ -1352,7 +1376,7 @@ Param (
 
 # Import the module
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22
 
 # Define your actions to execute on the server
 function Invoke-MyActions
@@ -1524,7 +1548,7 @@ Set `$env:NAMEDPIPE_EXPORT_ALL = '1'` before importing the module to bypass the 
 
 ```powershell
 $env:NAMEDPIPE_EXPORT_ALL = '1'
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21   # all functions now available
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22   # all functions now available
 $env:NAMEDPIPE_EXPORT_ALL = $null                           # clear before importing normally
 ```
 
@@ -1674,6 +1698,7 @@ session:
 - A function-call request is looked up among the exports of the primary module and every loaded co-consumer. A name exported by more
   than one is **refused as ambiguous**. A co-consumer's function runs only if its **own** `AllowedFunctions` lists it, judged by its
   **own** `Mode`. The never-allow list applies to all.
+- Shared helper names (0.22): a co-consumer may export a name another loaded module already exports only if it is a function whose definition text is exactly the same (the vendored CommonScripts helpers such as `Enable-MyCatchAudit` that VHDTools and VaultTools both carry). Any difference, or a cmdlet, alias or policy-allowed name, refuses the co-consumer (4516, naming the command and both SHA-256 hashes). Both modules must carry the same CommonScripts version (the deploy's Sync keeps them in step). The copy already loaded runs in script text; function calls to a shared name are still refused as ambiguous.
 - Script-text requests are judged by the primary's `AllowedCommands`. When the session holds several modules the stricter setting
   wins: `Enforce` if any of them enforces, and `RequireFunctionCalls` if any of them requires it.
 - The set is fixed when the elevated server starts. To change it, edit the policy file and start a new session.

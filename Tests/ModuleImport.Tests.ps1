@@ -18,7 +18,7 @@ BeforeAll {
 	# Module name and version come from the folder names, so the copy keeps <Scratch>\<case>\NamedPipe\0.18.
 	$Script:NewCopy = {
 		param([string]$Case)
-		$Dest = Join-Path (Join-Path (Join-Path $Script:Scratch $Case) 'NamedPipe') '0.21'
+		$Dest = Join-Path (Join-Path (Join-Path $Script:Scratch $Case) 'NamedPipe') '0.22'
 		$null = New-Item -ItemType Directory -Path $Dest -Force
 		foreach ($Item in 'Functions', 'FunctionsLinux', 'FunctionsMacOS', 'FunctionsWindows', 'InitialiseModule.psm1', 'NamedPipe.psd1')
 		{ Copy-Item -LiteralPath (Join-Path $Script:ModulePath $Item) -Destination $Dest -Recurse -Force }

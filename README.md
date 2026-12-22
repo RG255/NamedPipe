@@ -1,4 +1,4 @@
-# NamedPipe
+﻿# NamedPipe
 
 A PowerShell module providing persistent Inter-Process Communication (IPC) between
 PowerShell processes using Windows Named Pipes. Allows a non-elevated client to dispatch
@@ -26,6 +26,8 @@ See "Writing a request policy for your own module" in the user guide.
 
 **Security.** Enforcing a request policy is the consumer's responsibility. No `RequestPolicy.psd1` means the elevated server runs whatever the client sends; `Mode = 'Audit'` only logs (4514); only `Mode = 'Enforce'` in an administrator-only policy file refuses (4515). Ship Enforce, and move from Audit once the log shows no 4514. NamedPipe cannot enforce a policy for a consumer that ships none or ships Audit.
 
+From 0.22 a consumer can set `RequestPolicy = @{ RequirePolicyFile = $true }` in its session options: with no `RequestPolicy.psd1` the server then refuses every request instead of running it. Script text is the weaker path (prefer function calls); 0.22 refuses provider-qualified variables such as `${C:\file}` and a trailing `&`.
+
 From 0.21 the policy file may also name `CoConsumers` (other module names): one elevated session then serves the primary module and those modules, each only under its own `RequestPolicy.psd1`; a name that is not installed is skipped.
 
 Every line on the pipe is an authenticated, integrity-checked frame that also carries its direction (0.17, 0.18), the client checks
@@ -48,15 +50,15 @@ write to, which matters because this module can start elevated processes):
 
 ```powershell
 # PowerShell 7
-git clone https://github.com/RG255/NamedPipe "C:\Program Files\PowerShell\Modules\NamedPipe\0.21"
+git clone https://github.com/RG255/NamedPipe "C:\Program Files\PowerShell\Modules\NamedPipe\0.22"
 # Windows PowerShell 5.1
-git clone https://github.com/RG255/NamedPipe "C:\Program Files\WindowsPowerShell\Modules\NamedPipe\0.21"
+git clone https://github.com/RG255/NamedPipe "C:\Program Files\WindowsPowerShell\Modules\NamedPipe\0.22"
 ```
 
 Then import:
 
 ```powershell
-Import-Module NamedPipe -RequiredVersion 0.21
+Import-Module NamedPipe -RequiredVersion 0.22
 ```
 
 ## Tests

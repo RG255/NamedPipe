@@ -42,7 +42,7 @@ function Get-NPHidden { 'hidden' }
 Export-ModuleMember -Function Get-NPAnswer, Set-NPText, Invoke-NPRunText
 '@
 		[System.IO.File]::WriteAllText((Join-Path $Dir "$Name.psm1"), $Body)
-		[System.IO.File]::WriteAllText((Join-Path $Dir "$Name.psd1"), "@{ ModuleVersion = '1.0'; RootModule = '$Name.psm1'; FunctionsToExport = @('Get-NPAnswer', 'Set-NPText', 'Invoke-NPRunText'); RequiredModules = @(@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.21' }) }")  # PIN-FIXTURE: throwaway fixture module is pinned to 1.0 on purpose
+		[System.IO.File]::WriteAllText((Join-Path $Dir "$Name.psd1"), "@{ ModuleVersion = '1.0'; RootModule = '$Name.psm1'; FunctionsToExport = @('Get-NPAnswer', 'Set-NPText', 'Invoke-NPRunText'); RequiredModules = @(@{ ModuleName = 'NamedPipe'; RequiredVersion = '0.22' }) }")  # PIN-FIXTURE: throwaway fixture module is pinned to 1.0 on purpose
 		if ($Policy) { [System.IO.File]::WriteAllText((Join-Path $Dir 'RequestPolicy.psd1'), $Policy) }
 		$Dir
 	}

@@ -1,4 +1,4 @@
 ﻿@{
 	Module      = 'NamedPipe'   # must equal the folder name (guards a mis-copied file)
-	LiveVersion = '0.21'        # must match ^\d+(\.\d+)+$ and name an installed version folder
+	LiveVersion = '0.22'        # must match ^\d+(\.\d+)+$ and name an installed version folder
 }

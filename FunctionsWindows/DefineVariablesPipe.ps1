@@ -558,7 +558,7 @@ $MyVars = [Ordered]@{
 			Value  = [Int]4
 			Scope  = $VSScript
 			Option = $VOReadOnly
-			Use    = 'RedactPattern bitmask bit 4: consumer-supplied ScriptBlock Command'
+			Use    = 'RedactPattern bitmask bit 4: consumer ScriptBlock Command (ignored since 0.22; the server never runs it)'
 		}
 	}
 }

@@ -15,7 +15,7 @@
 Param ()
 
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21 -ErrorAction Stop
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22 -ErrorAction Stop
 
 $Script:Pass = $true
 function Assert-Case { param([string]$Label, [bool]$Cond)

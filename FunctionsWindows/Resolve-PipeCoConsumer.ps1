@@ -29,6 +29,9 @@
 		.PARAMETER PrimaryName
 		Name of the primary consumer module (never loaded twice).
 
+		.PARAMETER ReservedName
+		0.22. Command names a co-consumer must not export (the primary's exports and the commands its policy allows).
+
 		.PARAMETER Elevated
 		The server is elevated.
 
@@ -44,6 +47,7 @@
 		[AllowNull()][String[]]$Names,
 		[Parameter(Mandatory)][String]$RunningBase,
 		[AllowEmptyString()][String]$PrimaryName = '',
+		[AllowNull()][String[]]$ReservedName = @(),
 		[Switch]$Elevated,
 		[Switch]$AllowUntrusted
 	)
@@ -114,9 +118,33 @@
 				{ $Private:Messages.Add([String](Write-PipePolicyEvent -Kind EntryIgnored -Text ('NamedPipe request policy (PID {0}, co-consumer {1}): {2}.' -f $PID, ($Private:Name -replace '[^\w\.\-]', '?'), $Private:Line))) }
 
 				# 4. Import it (the server does, not the module), then keep its module object, policy and mode.
-				$Private:Module = Import-Module -Name $Private:Manifest -Global -PassThru -ErrorAction Stop
-				If ($null -eq $Private:Module -or ([String]$Private:Module.ModuleBase).TrimEnd('\') -ine $Private:Folder)
-				{ Throw 'the imported module is not the one that was checked' }
+				# 0.22: a command name the primary, its policy or an earlier co-consumer already owns may be shared only as a byte-identical
+				# function (the vendored CommonScripts helpers): the definition text must match exactly. Anything else (a different text, a
+				# cmdlet, an alias, a command only named in a policy) refuses the co-consumer. -NoClobber keeps the copy that is already
+				# loaded (primary first, then earlier co-consumers) as the one that runs; the co-consumer's own copy stays inside its module.
+				$Taken = New-Object 'System.Collections.Generic.HashSet[String]' ([StringComparer]::OrdinalIgnoreCase)
+				ForEach ($Private:R in @($ReservedName)) { If ($Private:R) { $null = $Taken.Add([String]$Private:R) } }
+				$Private:Owners = [System.Collections.Generic.List[Object]]::new()
+				$Private:PrimaryModule = If ($PrimaryName) { Get-Module -Name $PrimaryName | Select-Object -First 1 }
+				If ($null -ne $Private:PrimaryModule) { $Private:Owners.Add($Private:PrimaryModule) }
+				ForEach ($Private:Prev in $Private:Loaded) { $Private:Owners.Add($Private:Prev.Module); ForEach ($Private:K in $Private:Prev.Module.ExportedCommands.Keys) { $null = $Taken.Add([String]$Private:K) } }
+				$Private:Module = Import-Module -Name $Private:Manifest -Global -NoClobber -PassThru -ErrorAction Stop
+				$Private:Refusal = $null
+				If ($null -eq $Private:Module -or ([String]$Private:Module.ModuleBase).TrimEnd('\') -ine $Private:Folder) { $Private:Refusal = 'the imported module is not the one that was checked' }
+				Else
+				{
+					ForEach ($Private:Key in @($Private:Module.ExportedCommands.Keys | Where-Object { $Taken.Contains([String]$_) }))
+					{
+						$Private:Why = Compare-PipeSharedCommand -Name ([String]$Private:Key) -Module $Private:Module -Owner @($Private:Owners)
+						If ($Private:Why) { $Private:Refusal = $Private:Why; Break }
+					}
+				}
+				If ($Private:Refusal)
+				{
+					# Do not leave a module that failed its check loaded.
+					If ($null -ne $Private:Module) { Remove-Module -ModuleInfo $Private:Module -Force -ErrorAction SilentlyContinue }
+					Throw $Private:Refusal
+				}
 				$Private:Record = [PSCustomObject]@{
 					Name    = [String]$Private:Name
 					Version = [String]$Private:Pick.Version

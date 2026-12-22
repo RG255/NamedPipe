@@ -21,7 +21,7 @@
 #>
 
 Remove-Module -Name NamedPipe -Force -ErrorAction SilentlyContinue
-Import-Module -Name NamedPipe -Force -RequiredVersion 0.21 -ErrorAction Stop
+Import-Module -Name NamedPipe -Force -RequiredVersion 0.22 -ErrorAction Stop
 
 $Session = Start-PipeSession -MyParameters @{} -Options @{ $StrWindowStyle = $StrMinimized }
 $ServerClientParams = $Session.$StrServerClientParams

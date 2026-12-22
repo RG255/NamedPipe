@@ -34,7 +34,7 @@
 		to use while it is running.
 
 		Remove-Module NamedPipe -Force -ErrorAction SilentlyContinue
-		Import-Module NamedPipe -RequiredVersion 0.21
+		Import-Module NamedPipe -RequiredVersion 0.22
 
 		Where -RequiredVersion 0.14 is the version of the module to use, there can be multiple
 		versions of the same module as its functionality is improved or expanded.
@@ -309,8 +309,9 @@ try
 		}
 	}
 	$ModuleScriptRoot = $PSScriptRoot # Save PSScriptRoot
-	$ModuleName = (Split-Path -Path (Split-Path -Path $ModuleScriptRoot -Parent) -Leaf) # Get the Module name
-	$PSD1Path = (Join-Path -Path $ModuleScriptRoot -ChildPath ('{0}.{1}' -f $ModuleName, 'psd1')) # Get modules psd1 file name
+	# The manifest sits beside this file, whatever the parent folder is called (works from an extracted zip too).
+	$ModuleName = 'NamedPipe'
+	$PSD1Path = Join-Path -Path $ModuleScriptRoot -ChildPath 'NamedPipe.psd1'
 	# Get the data from the modules psd1 file
 	$PSD1Data = Get-Psd1Data -PathToPsd1file ('{0}' -f $PSD1Path)
 } # End of the initial module initialisation process

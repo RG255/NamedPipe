@@ -22,7 +22,7 @@
 		Folder to check.
 
 		.EXAMPLE
-		Test-ServerCodePathTrusted -Path 'C:\Program Files\PowerShell\Modules\NamedPipe\0.21'
+		Test-ServerCodePathTrusted -Path 'C:\Program Files\PowerShell\Modules\NamedPipe\0.22'
 
 		.OUTPUTS
 		System.String[] - one line per problem; empty when the path is admin-only.

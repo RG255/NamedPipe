@@ -69,6 +69,16 @@
 			ForEach ($Private:Key in $ClientPolicy.Keys) { $Private:Client[[String]$Private:Key] = $ClientPolicy[$Private:Key] }
 		}
 
+		# 0.22: RequirePolicyFile in the client's policy asks for fail-closed: with no RequestPolicy.psd1 every request is refused. It can only tighten,
+		# and is not a policy of its own (a policy holding only this key leaves the file's policy unchanged).
+		$Private:RequireFile = $false
+		If ($null -ne $Private:Client -and $Private:Client.ContainsKey('RequirePolicyFile'))
+		{
+			$Private:RequireFile = [bool]$Private:Client['RequirePolicyFile']
+			$Private:Client.Remove('RequirePolicyFile')
+			If ($Private:Client.Count -eq 0) { $Private:Client = $null }
+		}
+
 		$Private:Policy = $null
 		$Private:Source = 'none'
 		$Private:File = $null
@@ -115,6 +125,13 @@
 				If ($Private:Client.ContainsKey('AllowComputedArguments') -and -not [bool]$Private:Client['AllowComputedArguments']) { $Private:Policy['AllowComputedArguments'] = $false }
 				If ([bool]$Private:Client['RequireFunctionCalls']) { $Private:Policy['RequireFunctionCalls'] = $true }
 			}
+		}
+		ElseIf ($Private:RequireFile)
+		{
+			$Private:Text = 'NamedPipe request policy (PID {0}, consumer {1}): this session requires a RequestPolicy.psd1 and there is none in the consumer module folder. EVERY script-text and function-call request is refused until it is installed.' -f $PID, $Private:ModuleName
+			$Private:Messages.Add([String](Write-PipePolicyEvent -Kind LoadFailure -Text $Private:Text))
+			$Private:Failed = @{ Mode = 'Enforce'; AllowedCommands = [String[]]@(); AllowedFunctions = [String[]]@(); AllowComputedArguments = $false; RequireFunctionCalls = $true; LoadFailure = $true }
+			Return [PSCustomObject]@{ Policy = $Private:Failed; Source = 'failed'; LearnActive = $false; Messages = $Private:Messages.ToArray() }
 		}
 		ElseIf ($null -ne $Private:Client)
 		{

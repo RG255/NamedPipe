@@ -95,7 +95,7 @@
 	$Private:NeverNames = @()
 	If (Get-Command -Name Get-PipeNeverAllowedCommand -ErrorAction SilentlyContinue) { $Private:NeverNames = @(Get-PipeNeverAllowedCommand) }
 	If ($Private:NeverNames.Count -eq 0)
-	{ $Private:NeverNames = @('invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'sajb', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe') }
+	{ $Private:NeverNames = @('invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'sajb', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe', 'start-process', 'saps', 'start', 'new-object', 'set-alias', 'sal', 'new-alias', 'nal', 'wscript', 'wscript.exe', 'cscript', 'cscript.exe', 'mshta', 'mshta.exe', 'rundll32', 'rundll32.exe', 'regsvr32', 'regsvr32.exe') }
 	ForEach ($Private:N in $Private:NeverNames) { $null = $NeverSet.Add([String]$Private:N) }
 
 	# Nested: true when a command name, its leaf (path or module qualifier removed) or an alias target is on the never-allow list.
@@ -206,6 +206,18 @@
 				{
 					$Private:Reasons.Add(('command not allowed: ''{0}''' -f $Private:CmdName))
 				}
+			}
+			'VariableExpressionAst'
+			{
+				# ${C:\file}, $env:X and $function:X read through a provider, not a variable.
+				If ($Private:Node.VariablePath.IsDriveQualified)
+				{ $Private:Reasons.Add(('provider-qualified variable: {0}' -f (Get-RequestExtentSnippet $Private:Node))) }
+			}
+			'PipelineAst'
+			{
+				# A trailing & starts a background job in PowerShell 7 (the property does not exist in 5.1).
+				If ($null -ne $Private:Node.PSObject.Properties['Background'] -and [bool]$Private:Node.Background)
+				{ $Private:Reasons.Add(('background operator (trailing &): {0}' -f (Get-RequestExtentSnippet $Private:Node))) }
 			}
 			'CommandParameterAst'
 			{

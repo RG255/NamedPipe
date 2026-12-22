@@ -221,6 +221,8 @@ $script:FunctionExportTable = @{
 	'Resolve-PipeRequestPolicy'       = $false
 	'Resolve-PipeCoConsumer'          = $false
 	'Format-PipePolicyInfo'           = $false
+	'Get-PipeReservedCommandName'      = $false
+	'Compare-PipeSharedCommand'      = $false
 	'Add-PipeLearnedRequest'          = $false
 	'Resolve-PipeFunctionCall'        = $false
 }

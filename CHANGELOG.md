@@ -1,6 +1,37 @@
-# NamedPipe Changelog
+﻿# NamedPipe Changelog
 
-## Version 0.21 - 2026-12-18 (supersedes 0.20; live since 2026-12-19)
+## Version 0.22 - 2026-12-22 (supersedes 0.21; live from 2026-12-22)
+
+Theme: fixes from two external reviews of 0.21.0. Each finding was checked against the code first.
+
+### Security
+
+- **Provider-qualified variables refused (critical).** `Test-RequestPolicy` allowed any variable expression, so `${C:\file}`, `$env:NAME` and `$function:Name` passed an allowlist that named only harmless commands. A variable whose path is drive-qualified is now refused, also inside an expandable string. Script text stays the weaker path: avoid it, or rely on this check and the never-allow list.
+- **Trailing `&` refused** (PowerShell 7 background operator).
+- **Longer never-allow list:** `Start-Process`/`saps`/`start`, `New-Object`, `Set-Alias`/`sal`, `New-Alias`/`nal`, `wscript`, `cscript`, `mshta`, `rundll32`, `regsvr32`. The three supplied consumers send function calls only, so none is affected.
+- **No code from a start option.** `RedactPattern` bit 4 (`Command`) made the elevated server run a ScriptBlock taken from the start options. It is no longer run; bits 1 and 2 are unchanged. (Options come from the starting process, not from a connected client, but a start option must not run code in the server.)
+- **`AllowUntrustedModulePath` needs a machine-wide switch.** An elevated server honours it only when the DWORD `AllowUntrustedModulePath` = 1 exists under `HKLM\SOFTWARE\NamedPipe` (administrator-writable); otherwise it warns and ignores the override. Development sessions that run elevated from a source tree need this value set once.
+- **Separate script-text policy.** An Enforce co-consumer used to turn the primary's function-call Mode to Enforce. The shared policy is no longer modified: script text is judged by the stricter of the primary and its co-consumers, function calls by their owner's policy.
+- **Co-consumers cannot shadow commands.** A co-consumer that exports a name the primary exports or allows, or that an earlier co-consumer exports, is refused (4516) - unless the shared name is a function whose definition text is exactly the same in both modules (the vendored CommonScripts helpers such as `*-MyCatchAudit*` and `*-MyFunctionTrace*`, which VHDTools and VaultTools both carry). The check runs after the import (`-NoClobber`), compares the function definition text, and on any difference, or for a cmdlet, alias or name a policy allows, removes the module again and logs 4516 naming the command and both SHA-256 hashes. For an allowed identical name the copy already loaded (primary first, then earlier co-consumers) is the one that runs in script text; the co-consumer keeps its own copy inside its module. The shared helpers hold no module state: they use `$env:`, `$Global:` variables and their parameters. Both modules must carry the same CommonScripts version.
+- **Health pipe:** the server confirms that the pipe it stops is served by its own process before sending the token.
+
+### Added
+
+- **`RequirePolicyFile`** (key of the client `RequestPolicy` start option, value `$true`): when the consumer module ships no `RequestPolicy.psd1`, every request is refused (4516, source `failed`) instead of running. A present file is unaffected (an Audit file stays Audit). ConfigureDefender, VHDTools and VaultTools can opt in with `RequestPolicy = @{ RequirePolicyFile = $true }`.
+- **Ready wait.** `Start-PipeSession` waits (best effort, at most 10 seconds) until `Test-PipeSession` succeeds before returning.
+- `Get-PipeReservedCommandName` (internal).
+
+### Fixed
+
+- `InitialiseModule.psm1` finds `NamedPipe.psd1` beside itself, so a copy extracted into a folder not named `NamedPipe` imports.
+- Removed the leftover `Tests\HealthPipeTest.ps1` (fixed pipe name, no token).
+
+### Limits and notes
+
+- The default `MaxMessageSize` (256 million characters) is unchanged: lowering it needs measured transfer sizes for VaultTools. Consumers can set a smaller value through `Resolve-PipeMaxMessageSize`.
+- Not covered by tests: anything that needs a real elevated server (the registry switch, the ready wait with co-consumers).
+- Tests: `Tests\Review022.Tests.ps1`.
+## Version 0.21 - 2026-12-18 (superseded by 0.22; was live 2026-12-19 to 2026-12-22)
 
 Theme: co-consumer sessions - one elevated session serves the primary consumer module plus modules it names, each under its own policy.
 

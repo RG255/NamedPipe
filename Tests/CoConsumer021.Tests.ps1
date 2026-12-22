@@ -221,12 +221,11 @@ Describe 'Function calls across the primary and its co-consumers' {
 		[string]$R.Error | Should -Match 'blocked by pipe request policy'
 		@($global:NP21Events | Where-Object { $_.Id -eq 4515 })[0].Text | Should -Match 'more than one'
 	}
-	It 'refuses a name exported by two co-consumers as ambiguous' {
+	It 'refuses the second of two co-consumers that export the same name (0.22: refused at import, so the name is not ambiguous)' {
 		$null = Invoke-ResolveCo @('NPCoA', 'NPCoB')
 		$R = Invoke-Srv $null 'FunctionCall' 'Get-Shared' $null $null
-		$R.Result | Should -BeNullOrEmpty
-		[string]$R.Error | Should -Not -BeNullOrEmpty
-		(Invoke-Srv $null 'FunctionCall' 'Get-CoBThing' $null $null).Result | Should -Be 'NPCoB:Get-CoBThing'
+		$R.Result | Should -Be 'NPCoA:Get-Shared'
+		[string](Invoke-Srv $null 'FunctionCall' 'Get-CoBThing' $null $null).Error | Should -Not -BeNullOrEmpty
 	}
 	It 'judges a co-consumer function by the co-consumer''s own Mode: Audit lets it run, the primary''s Enforce does not apply' {
 		$null = Invoke-ResolveCo @('NPCoAudit')
@@ -311,7 +310,8 @@ Describe 'Live server: co-consumers in a real session' -Tag 'Integration' {
 			(Send-Live $S 'FunctionCall' 'Get-LivePrim').Result | Should -Be 'NPPolLive:Get-LivePrim'
 			[string](Send-Live $S 'ScriptBlock' 'Get-Date').Error | Should -Match 'blocked by pipe request policy'
 			$St = Get-PipeRequestStatus -PipeInfo $S.ServerClientParams -Policy
-			$St.Policy.Mode | Should -Be 'Enforce'
+			# The status line reports the primary's own policy (Audit); script text is Enforce through the separate script-text policy (checked above).
+			$St.Policy.Mode | Should -Be 'Audit'
 			@($St.Policy.CoConsumers | ForEach-Object Name) | Should -Be @('NPCoLive')
 			@($St.Policy.Skipped) | Should -Be @('NPMissingLive')
 		}

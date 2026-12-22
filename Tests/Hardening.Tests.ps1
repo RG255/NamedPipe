@@ -251,7 +251,7 @@ Describe 'Test-ServerCodePathTrusted (shared admin-only check)' {
 	}
 	It 'returns nothing when the shared check finds nothing (injected admin-only result)' {
 		Mock Get-MyPathAclFinding { @() } -ModuleName NamedPipe
-		@(& (Get-Module NamedPipe) $Script:Trust 'C:\Program Files\PowerShell\Modules\NamedPipe\0.21').Count | Should -Be 0
+		@(& (Get-Module NamedPipe) $Script:Trust 'C:\Program Files\PowerShell\Modules\NamedPipe\0.22').Count | Should -Be 0
 	}
 }
 
@@ -403,7 +403,7 @@ Describe 'Health pipe on a live server' -Tag 'Integration' {
 		$Script:Live = $false
 		try
 		{
-			$Mtl = @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:Manifest }
+			$Mtl = @{ Name = 'NamedPipe'; Version = '0.22'; Path = $Script:Manifest }
 			$Session = Start-PipeSession -MyParameters ([ordered]@{}) -Options @{ WindowStyle = 'Minimized'; ModuleToLoad = $Mtl }
 			$Script:Srp = $Session.SendRequestParams
 			$Script:Pi = $Session.ServerClientParams.PipeInfo

@@ -229,6 +229,8 @@
 		# default-deny AST allowlist BEFORE it runs. Validate $Private:SB.ToString() - the exact source
 		# that InvokeReturnAsIs will execute (command + escaped params). No policy = unchanged behaviour.
 		# See PIPE-INJECTION-HARDENING-PLAN.md and Test-RequestPolicy.
+		# 0.22: script text is judged by the session's script-text policy (stricter of the primary and its co-consumers); function calls use their owner's policy.
+		If (-not $Private:IsFn -and $null -ne $Script:PipeScriptPolicy) { $Private:ReqPolicy = $Script:PipeScriptPolicy }
 		If ($Private:ReqPolicy -and -not $Private:IsFn)
 		{
 			$Private:PolicyResult = Test-RequestPolicy -Request ($Private:SB.ToString()) -Policy $Private:ReqPolicy
@@ -325,9 +327,7 @@
 				# Bit 2: consumer-supplied regex pattern
 				If (($Private:RedactCfg.Option -band $RedactBitPattern) -and $Private:RedactCfg.Pattern)
 				{ $Private:DisplayStr = $Private:DisplayStr -replace $Private:RedactCfg.Pattern, '<redacted>' }
-				# Bit 4: consumer-supplied ScriptBlock -- receives display string, must return string
-				If (($Private:RedactCfg.Option -band $RedactBitCommand) -and $Private:RedactCfg.Command)
-				{ $Private:DisplayStr = & $Private:RedactCfg.Command $Private:DisplayStr }
+				# Bit 4 (consumer ScriptBlock) is not run here: a start option must never cause code to run in the elevated server (CHANGELOG 0.22).
 			}
 
 			If ($ServerClientParams.$StrInfoDisplay -band $InfoDisplayBitProgress)

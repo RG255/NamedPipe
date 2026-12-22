@@ -38,13 +38,13 @@ $ServerPid = 0
 try
 {
 	$opts = Set-ObjectParameterSet -Dataset $StrMyOptions -MyParameters @{}
-	$opts.$StrModuleToLoad = @{ Name = 'NamedPipe'; Version = '0.21'; Path = $Script:ModuleManifest }
+	$opts.$StrModuleToLoad = @{ Name = 'NamedPipe'; Version = '0.22'; Path = $Script:ModuleManifest }
 	# The source tree is not admin-only, so an elevated server from it needs the development override.
 	$Session = Start-PipeSession -MyParameters $opts -Options @{ $StrAdminRequired = $true; $StrWindowStyle = $StrMinimized; AllowUntrustedModulePath = $true }
 	$Params   = $Session.$StrSendRequestParams
 	$PipeInfo = $Session.$StrServerClientParams.$StrPipeInfo
 	$ServerPid = [int]$Params.$StrDataObject.$StrServerPID
-	Write-Host ("`n=== NamedPipe 0.21 elevated server, non-elevated client ({0} {1}) ===" -f $PSVersionTable.PSEdition, $PSVersionTable.PSVersion) -ForegroundColor Magenta
+	Write-Host ("`n=== NamedPipe 0.22 elevated server, non-elevated client ({0} {1}) ===" -f $PSVersionTable.PSEdition, $PSVersionTable.PSVersion) -ForegroundColor Magenta
 	Write-Host ('  server PID: {0}' -f $ServerPid) -ForegroundColor DarkGray
 
 	function Send-Test

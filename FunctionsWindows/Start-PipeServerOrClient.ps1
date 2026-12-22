@@ -109,6 +109,16 @@ If ($Spawned)
 		# protects what is loaded after it: the module code and the consumer.) The client passes the override as a switch
 		# because the serialised parameters can only be read with the module.
 		$Private:OwnFindings = @()
+		# 0.22: an elevated server honours the override only when an administrator allowed it machine-wide (HKLM\SOFTWARE\NamedPipe,
+		# DWORD AllowUntrustedModulePath = 1). The start options come from the standard-user side and cannot grant it themselves.
+		$Private:MachineAllowsUntrusted = $true
+		if ($Private:Elevated)
+		{
+			$Private:MachineAllowsUntrusted = ([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\NamedPipe', 'AllowUntrustedModulePath', 0) -eq 1)
+			if ($AllowUntrustedModulePath -and -not $Private:MachineAllowsUntrusted)
+			{ Write-Warning -Message 'NamedPipe: AllowUntrustedModulePath was requested but no administrator allowed it on this machine (HKLM\SOFTWARE\NamedPipe, AllowUntrustedModulePath = 1), so it is ignored.' }
+			$AllowUntrustedModulePath = [Switch]($AllowUntrustedModulePath -and $Private:MachineAllowsUntrusted)
+		}
 		if ($Private:Elevated) { $Private:OwnFindings = @(& $Private:CheckFolder ([IO.Path]::GetDirectoryName($PSScriptRoot))) }
 		if ($Private:OwnFindings.Count -gt 0 -and -not $AllowUntrustedModulePath)
 		{ throw ('NamedPipe: refusing to load the module, its own folder is not admin-only: {0}' -f $Private:OwnFindings[0]) }
@@ -135,7 +145,9 @@ If ($Spawned)
 		$Private:module = Get-Module -Name NamedPipe | Where-Object { $PSScriptRoot -like "$($_.ModuleBase)\*" } | Select-Object -First 1
 		if (-not $Private:module)
 		{ throw 'NamedPipe: the module owning the server script is not loaded.' }
-		$Private:AllowUntrusted = $ServerClientParams.AllowUntrustedModulePath -is [bool] -and $ServerClientParams.AllowUntrustedModulePath
+		$Private:AllowUntrusted = $ServerClientParams.AllowUntrustedModulePath -is [bool] -and $ServerClientParams.AllowUntrustedModulePath -and $Private:MachineAllowsUntrusted
+		# The rest of the server reads the same option: keep it in step with the decision above.
+		if ($ServerClientParams.AllowUntrustedModulePath -is [bool] -and -not $Private:AllowUntrusted) { $ServerClientParams.AllowUntrustedModulePath = $false }
 		if ($Private:OwnFindings.Count -gt 0)
 		{ Write-Warning -Message ('NamedPipe: AllowUntrustedModulePath is set; its own folder is not admin-only: {0}' -f $Private:OwnFindings[0]) }
 		if ($Private:Elevated)
@@ -436,6 +448,8 @@ Function Start-PipeServerOrClient
 				}
 				$Private:PolicyDecision = Resolve-PipeRequestPolicy -ModuleToLoad $ServerClientParams.$StrModuleToLoad -ClientPolicy $ServerClientParams.$StrRequestPolicy -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
 				$ServerClientParams.$StrRequestPolicy = $Private:PolicyDecision.Policy
+				$Script:PipeScriptPolicy = $null
+				If ($null -ne $Private:PolicyDecision.Policy) { $Script:PipeScriptPolicy = @{} + $Private:PolicyDecision.Policy }
 				Add-ServerLogEntry -Message ('request policy: source {0}, learn mode {1}' -f $Private:PolicyDecision.Source, $Private:PolicyDecision.LearnActive)
 				# 0.21 co-consumers: other modules the PRIMARY module's own admin-only policy names (never the client). Each is loaded only with its own
 				# valid policy and its functions run under that policy. The set is fixed here, once, for the life of this server.
@@ -443,12 +457,13 @@ Function Start-PipeServerOrClient
 				$Private:CoResult = $null
 				If ($null -ne $Private:PolicyDecision.Policy -and $Private:PolicyDecision.Source -in 'file', 'file+client' -and @($Private:PolicyDecision.Policy['CoConsumers']).Count -gt 0)
 				{
-					$Private:CoResult = Resolve-PipeCoConsumer -Names @($Private:PolicyDecision.Policy['CoConsumers']) -RunningBase ([String]$ExecutionContext.SessionState.Module.ModuleBase) -PrimaryName ([String]$ServerClientParams.$StrModuleToLoad.Name) -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
-					# The stricter setting wins for what the session shares (script-text requests): Enforce over Audit, function calls only over script text.
+					$Private:CoResult = Resolve-PipeCoConsumer -Names @($Private:PolicyDecision.Policy['CoConsumers']) -RunningBase ([String]$ExecutionContext.SessionState.Module.ModuleBase) -PrimaryName ([String]$ServerClientParams.$StrModuleToLoad.Name) -ReservedName @(Get-PipeReservedCommandName -Policy $Private:PolicyDecision.Policy -Module $Script:PipeConsumerModule) -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
+					# Script text is judged by a SEPARATE copy of the primary policy where the stricter setting wins (Enforce over Audit, function calls only over
+					# script text); the primary's own policy, used for its function calls, is left unchanged.
 					ForEach ($Private:CoRecord in @($Script:PipeCoConsumers))
 					{
-						If ($Private:CoRecord.Mode -eq 'Enforce' -and [String]$ServerClientParams.$StrRequestPolicy['Mode'] -ne 'Enforce') { $ServerClientParams.$StrRequestPolicy['Mode'] = 'Enforce' }
-						If ([bool]$Private:CoRecord.Policy['RequireFunctionCalls']) { $ServerClientParams.$StrRequestPolicy['RequireFunctionCalls'] = $true }
+						If ($Private:CoRecord.Mode -eq 'Enforce' -and [String]$Script:PipeScriptPolicy['Mode'] -ne 'Enforce') { $Script:PipeScriptPolicy['Mode'] = 'Enforce' }
+						If ([bool]$Private:CoRecord.Policy['RequireFunctionCalls']) { $Script:PipeScriptPolicy['RequireFunctionCalls'] = $true }
 					}
 				}
 				$Script:PipePolicyInfo = Format-PipePolicyInfo -Policy $ServerClientParams.$StrRequestPolicy -Source $Private:PolicyDecision.Source -LearnActive $Private:PolicyDecision.LearnActive -CoConsumer @($Script:PipeCoConsumers) -Skipped $(If ($Private:CoResult) { @($Private:CoResult.Skipped) } Else { @() })
@@ -633,6 +648,9 @@ Function Start-PipeServerOrClient
 						{
 							$StopClient = [System.IO.Pipes.NamedPipeClientStream]::new('.', $HealthPipeName, [System.IO.Pipes.PipeDirection]::InOut)
 							$StopClient.Connect(1000)
+							# The token goes only to this process's own listener (the listener runs in this process, so its PID is $PID).
+							If ((Get-PipePeerProcessId -Pipe $StopClient -Peer Server) -ne [uint32]$PID)
+							{ throw 'the health pipe is not served by this process' }
 							$StopWriter = [System.IO.StreamWriter]::new($StopClient)
 							$StopWriter.AutoFlush = $true
 							# The listener only honours a STOP that carries the session's command token.
