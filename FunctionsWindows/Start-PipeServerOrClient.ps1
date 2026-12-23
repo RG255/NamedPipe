@@ -457,7 +457,18 @@ Function Start-PipeServerOrClient
 				$Private:CoResult = $null
 				If ($null -ne $Private:PolicyDecision.Policy -and $Private:PolicyDecision.Source -in 'file', 'file+client' -and @($Private:PolicyDecision.Policy['CoConsumers']).Count -gt 0)
 				{
-					$Private:CoResult = Resolve-PipeCoConsumer -Names @($Private:PolicyDecision.Policy['CoConsumers']) -RunningBase ([String]$ExecutionContext.SessionState.Module.ModuleBase) -PrimaryName ([String]$ServerClientParams.$StrModuleToLoad.Name) -ReservedName @(Get-PipeReservedCommandName -Policy $Private:PolicyDecision.Policy -Module $Script:PipeConsumerModule) -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
+					# 0.22.1: if the reserved command names cannot be listed the clash check cannot run, so no co-consumer is loaded.
+					$Private:Reserved = $null
+					Try { $Private:Reserved = @(Get-PipeReservedCommandName -Policy $Private:PolicyDecision.Policy -Module $Script:PipeConsumerModule) }
+					Catch { Write-MyCatchAudit -Source 'Start-PipeServerOrClient: the reserved command names could not be listed - no co-consumer is loaded' -ErrorRecord $_ }
+					If ($null -eq $Private:Reserved)
+					{
+						$Private:CoResult = [PSCustomObject]@{ Loaded = @(); Skipped = @(@($Private:PolicyDecision.Policy['CoConsumers'])); Messages = @([String](Write-PipePolicyEvent -Kind LoadFailure -Text ('NamedPipe co-consumers (PID {0}): none is loaded - the command names that are already in use could not be worked out, so a name clash cannot be ruled out.' -f $PID))) }
+					}
+					Else
+					{
+						$Private:CoResult = Resolve-PipeCoConsumer -Names @($Private:PolicyDecision.Policy['CoConsumers']) -RunningBase ([String]$ExecutionContext.SessionState.Module.ModuleBase) -PrimaryName ([String]$ServerClientParams.$StrModuleToLoad.Name) -ReservedName $Private:Reserved -Elevated:$Administrator -AllowUntrusted:([bool]($ServerClientParams.$StrAllowUntrustedModulePath -is [bool] -and $ServerClientParams.$StrAllowUntrustedModulePath))
+					}
 					# Script text is judged by a SEPARATE copy of the primary policy where the stricter setting wins (Enforce over Audit, function calls only over
 					# script text); the primary's own policy, used for its function calls, is left unchanged.
 					ForEach ($Private:CoRecord in @($Script:PipeCoConsumers))
@@ -466,7 +477,7 @@ Function Start-PipeServerOrClient
 						If ([bool]$Private:CoRecord.Policy['RequireFunctionCalls']) { $Script:PipeScriptPolicy['RequireFunctionCalls'] = $true }
 					}
 				}
-				$Script:PipePolicyInfo = Format-PipePolicyInfo -Policy $ServerClientParams.$StrRequestPolicy -Source $Private:PolicyDecision.Source -LearnActive $Private:PolicyDecision.LearnActive -CoConsumer @($Script:PipeCoConsumers) -Skipped $(If ($Private:CoResult) { @($Private:CoResult.Skipped) } Else { @() })
+				$Script:PipePolicyInfo = Format-PipePolicyInfo -Policy $ServerClientParams.$StrRequestPolicy -Source $Private:PolicyDecision.Source -LearnActive $Private:PolicyDecision.LearnActive -CoConsumer @($Script:PipeCoConsumers) -Skipped $(If ($Private:CoResult) { @($Private:CoResult.Skipped) } Else { @() }) -ScriptPolicy $Script:PipeScriptPolicy
 
 				# 0.11 hardening (4.3): first-connect deadline budget (from pipe creation) + PowerShell.Exiting teardown.
 				$Private:FirstConnectDeadlineMs = [int]$ServerClientParams.$StrClientConnectTimeout + 2000

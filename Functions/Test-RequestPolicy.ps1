@@ -95,7 +95,7 @@
 	$Private:NeverNames = @()
 	If (Get-Command -Name Get-PipeNeverAllowedCommand -ErrorAction SilentlyContinue) { $Private:NeverNames = @(Get-PipeNeverAllowedCommand) }
 	If ($Private:NeverNames.Count -eq 0)
-	{ $Private:NeverNames = @('invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'sajb', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe', 'start-process', 'saps', 'start', 'new-object', 'set-alias', 'sal', 'new-alias', 'nal', 'wscript', 'wscript.exe', 'cscript', 'cscript.exe', 'mshta', 'mshta.exe', 'rundll32', 'rundll32.exe', 'regsvr32', 'regsvr32.exe') }
+	{ $Private:NeverNames = @('invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'sajb', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe', 'invoke-item', 'ii', 'invoke-cimmethod', 'invoke-wmimethod', 'msiexec', 'msiexec.exe', 'start-process', 'saps', 'start', 'new-object', 'set-alias', 'sal', 'new-alias', 'nal', 'wscript', 'wscript.exe', 'cscript', 'cscript.exe', 'mshta', 'mshta.exe', 'rundll32', 'rundll32.exe', 'regsvr32', 'regsvr32.exe') }
 	ForEach ($Private:N in $Private:NeverNames) { $null = $NeverSet.Add([String]$Private:N) }
 
 	# Nested: true when a command name, its leaf (path or module qualifier removed) or an alias target is on the never-allow list.

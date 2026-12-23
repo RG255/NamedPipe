@@ -82,7 +82,7 @@ Describe 'Test-RequestPolicy: provider-qualified variables and a trailing &' {
 		$R = InModuleScope NamedPipe { Test-RequestPolicy -Request 'Write-Output 1 &' -Policy @{ AllowedCommands = @('Write-Output') } }
 		$R.Allowed | Should -BeFalse
 	}
-	It 'refuses <_> even when the policy lists it' -ForEach @('Start-Process', 'saps', 'start', 'New-Object', 'Set-Alias', 'sal', 'New-Alias', 'nal', 'wscript', 'cscript.exe', 'mshta', 'rundll32.exe', 'regsvr32') {
+	It 'refuses <_> even when the policy lists it' -ForEach @('Start-Process', 'saps', 'start', 'New-Object', 'Set-Alias', 'sal', 'New-Alias', 'nal', 'wscript', 'cscript.exe', 'mshta', 'rundll32.exe', 'regsvr32', 'Invoke-Item', 'ii', 'Invoke-CimMethod', 'Invoke-WmiMethod', 'msiexec') {
 		$R = InModuleScope NamedPipe -Parameters @{ Name = $_ } { Test-RequestPolicy -Request ('{0} x' -f $Name) -Policy @{ AllowedCommands = @($Name) } }
 		$R.Allowed | Should -BeFalse
 		$R.Reason | Should -Match 'command never allowed'
@@ -235,6 +235,38 @@ Describe 'Resolve-PipeCoConsumer: an identical shared function is allowed, anyth
 		Get-Module NPShCmd | Should -BeNullOrEmpty
 		(Get-Command Get-Culture).CommandType | Should -Be 'Cmdlet'
 		@($global:NP22Events | Where-Object { $_.Id -eq 4516 -and $_.Text -match 'cmdlet' }).Count | Should -Be 1
+	}
+}
+
+Describe '0.22.1 follow-ups' {
+	It 'RedactPattern bit 4 hides the whole display line instead of showing it unredacted' {
+		Mock Send-ProgressInfo { } -ModuleName NamedPipe
+		$R = & (Get-Module NamedPipe) $Script:RunRedact @{ Option = 4; Command = $Script:CmdScript }
+		$R.Result | Should -Be 'ok'
+		Should -Invoke Send-ProgressInfo -ModuleName NamedPipe -ParameterFilter { $String -match 'hidden: RedactPattern.Command is no longer supported' }
+		Should -Not -Invoke Send-ProgressInfo -ModuleName NamedPipe -ParameterFilter { $String -match 'Write-Output ok' }
+	}
+	It 'Get-PipeReservedCommandName throws instead of returning an empty list' {
+		Mock Select-Object { throw 'boom' } -ModuleName NamedPipe
+		{ InModuleScope NamedPipe { Get-PipeReservedCommandName -Policy @{ AllowedCommands = @('x') } } } | Should -Throw
+	}
+	It 'Format-PipePolicyInfo adds the script-text mode only when there is a script-text policy' {
+		InModuleScope NamedPipe { Format-PipePolicyInfo -Policy @{ Mode = 'Audit' } -ScriptPolicy @{ Mode = 'Enforce' } } | Should -Match ';script=Enforce$'
+		InModuleScope NamedPipe { Format-PipePolicyInfo -Policy @{ Mode = 'Audit' } } | Should -Not -Match 'script='
+	}
+	It 'Get-PipeRequestStatus -Policy reports ScriptMode' {
+		Mock Invoke-PipeHealthCommand { if ($Command -eq 'POLICY') { 'POLICY:policy=file;mode=Audit;functions=1;commands=0;learn=no;co=;skipped=;script=Enforce' } else { 'STATUS:idle' } } -ModuleName NamedPipe
+		(Get-PipeRequestStatus -PipeInfo ([PSCustomObject]@{}) -Policy).Policy.ScriptMode | Should -Be 'Enforce'
+	}
+	It 'Start-PipeSession warns about bit 4 and stops waiting when the server has gone (source check)' {
+		$Text = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Start-PipeSession.ps1') -Raw
+		$Text | Should -Match 'RedactPattern\.Command \(bit 4\) is no longer supported'
+		$Text | Should -Match 'has exited; the session is not usable'
+		$Text | Should -Match 'did not answer within 10 seconds'
+	}
+	It 'the server loads no co-consumer when the reserved names cannot be listed (source check)' {
+		$Text = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Start-PipeServerOrClient.ps1') -Raw
+		$Text | Should -Match 'If \(\$null -eq \$Private:Reserved\)'
 	}
 }
 Describe 'Get-PipeReservedCommandName' {

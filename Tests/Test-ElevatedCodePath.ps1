@@ -8,6 +8,8 @@
     Without -Deployed it uses the source tree of this version:
       1. an elevated session is refused, with no UAC prompt, because the tree is not admin-only;
       2. with AllowUntrustedModulePath it warns and starts (ONE UAC prompt, it may be on the taskbar).
+      Needs (0.22): an administrator must first set the machine-wide DWORD HKLM\SOFTWARE\NamedPipe\AllowUntrustedModulePath = 1;
+      without it the elevated server ignores the switch, warns, and refuses to start from the source tree. Remove the value afterwards.
     With -Deployed it uses the NamedPipe 0.22 installed under Program Files: an elevated session starts with no
     warning (ONE UAC prompt), and the server's module path and loaded NamedPipe copy are checked.
 

@@ -14,7 +14,7 @@
 
 .PARAMETER Policy
 0.21. Also ask what request policy the server enforces and which co-consumer modules it loaded (the POLICY health command). The
-result has a Policy property: Source, Mode, Functions, Commands, Learn, CoConsumers (Name, Mode, Functions), Skipped, Raw.
+result has a Policy property: Source, Mode, Functions, Commands, Learn, CoConsumers (Name, Mode, Functions), Skipped, ScriptMode (0.22.1; the script-text policy mode, empty when none), Raw.
 A consistency check for the consumer, not a security boundary: a compromised client could lie, the server does not.
 
 		.EXAMPLE
@@ -49,7 +49,7 @@ A consistency check for the consumer, not a security boundary: a compromised cli
 	If ($Policy)
 	{
 		$Private:PolicyReply = Invoke-PipeHealthCommand -PipeInfo $PipeInfo -Command POLICY
-		$Private:PolicyInfo = [PSCustomObject]@{ Raw = $Private:PolicyReply; Source = 'unknown'; Mode = 'unknown'; Functions = 0; Commands = 0; Learn = $false; CoConsumers = @(); Skipped = @() }
+		$Private:PolicyInfo = [PSCustomObject]@{ Raw = $Private:PolicyReply; Source = 'unknown'; Mode = 'unknown'; Functions = 0; Commands = 0; Learn = $false; CoConsumers = @(); Skipped = @(); ScriptMode = '' }
 		If ($Private:PolicyReply -like 'POLICY:policy=*')
 		{
 			$Private:Fields = @{}
@@ -64,6 +64,7 @@ A consistency check for the consumer, not a security boundary: a compromised cli
 			$Private:PolicyInfo.Commands = [int]$Private:Fields['commands']
 			$Private:PolicyInfo.Learn = ([String]$Private:Fields['learn'] -eq 'yes')
 			$Private:PolicyInfo.CoConsumers = @(([String]$Private:Fields['co']) -split ',' | Where-Object { $_ } | ForEach-Object { $Private:P = $_ -split ':'; [PSCustomObject]@{ Name = $Private:P[0]; Mode = $Private:P[1]; Functions = [int]$Private:P[2] } })
+			$Private:PolicyInfo.ScriptMode = [String]$Private:Fields['script']
 			$Private:PolicyInfo.Skipped = @(([String]$Private:Fields['skipped']) -split ',' | Where-Object { $_ })
 		}
 	}

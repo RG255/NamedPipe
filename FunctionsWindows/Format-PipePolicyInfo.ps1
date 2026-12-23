@@ -7,7 +7,7 @@
 		.DESCRIPTION
 		0.21. The line holds counts, modes and module names only: never a command or function list, a path or a request. It is kept
 		under 900 characters because the health pipe answers one short line.
-		Form: policy=<none|file|file+client|client|failed>;mode=<Audit|Enforce|none>;functions=<n>;commands=<n>;learn=<yes|no>;co=<Name:Mode:n,...>;skipped=<Name,...>
+		Form: policy=<none|file|file+client|client|failed>;mode=<Audit|Enforce|none>;functions=<n>;commands=<n>;learn=<yes|no>;co=<Name:Mode:n,...>;skipped=<Name,...>[;script=<Audit|Enforce>] (script= only when the session has a script-text policy, which can be stricter than mode=)
 
 		.PARAMETER Policy
 		The effective primary policy hashtable, or $null.
@@ -24,6 +24,9 @@
 		.PARAMETER Skipped
 		Names of co-consumers that were not installed or were refused.
 
+		.PARAMETER ScriptPolicy
+		0.22.1. The session's script-text policy (it can be Enforce while the primary's own Mode is Audit).
+
 		.OUTPUTS
 		System.String
 	#>
@@ -34,7 +37,8 @@
 		[AllowEmptyString()][String]$Source = 'none',
 		[Bool]$LearnActive = $false,
 		[AllowNull()]$CoConsumer = @(),
-		[AllowNull()]$Skipped = @()
+		[AllowNull()]$Skipped = @(),
+		[AllowNull()]$ScriptPolicy = $null
 	)
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
@@ -53,7 +57,9 @@
 		If ($LearnActive) { $Private:Learn = 'yes' }
 		$Private:Co = @(@($CoConsumer) | Where-Object { $_ } | ForEach-Object { '{0}:{1}:{2}' -f ($_.Name -replace '[^\w\.\-]', '?'), $_.Mode, @($_.Policy['AllowedFunctions']).Count }) -join ','
 		$Private:Skip = @(@($Skipped) | Where-Object { $_ } | ForEach-Object { [String]$_ -replace '[^\w\.\-]', '?' }) -join ','
-		$Private:Line = 'policy={0};mode={1};functions={2};commands={3};learn={4};co={5};skipped={6}' -f ($Source -replace '[^\w\+\-]', '?'), $Private:Mode, $Private:Functions, $Private:Commands, $Private:Learn, $Private:Co, $Private:Skip
+		$Private:ScriptPart = ''
+		If ($null -ne $ScriptPolicy) { $Private:ScriptPart = ';script=' + [String]$ScriptPolicy['Mode'] }
+		$Private:Line = ('policy={0};mode={1};functions={2};commands={3};learn={4};co={5};skipped={6}' -f ($Source -replace '[^\w\+\-]', '?'), $Private:Mode, $Private:Functions, $Private:Commands, $Private:Learn, $Private:Co, $Private:Skip) + $Private:ScriptPart
 		If ($Private:Line.Length -gt 900) { $Private:Line = $Private:Line.Substring(0, 900) }
 		$Private:Line
 	}

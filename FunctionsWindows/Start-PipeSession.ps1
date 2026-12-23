@@ -128,14 +128,32 @@
 		throw 'Start-PipeSession: A fatal error has occurred, cannot continue!'
 	}
 
+	# Step 8a (0.22.1): RedactPattern bit 4 (a consumer ScriptBlock) is no longer run, so a session that still sets it shows its request text hidden.
+	$Private:RedactOption = $Private:ServerClientParams.$StrRedactPattern
+	If ($Private:RedactOption -is [System.Collections.IDictionary] -and ([Int]$Private:RedactOption['Option'] -band $RedactBitCommand))
+	{ Write-Warning -Message 'NamedPipe: RedactPattern.Command (bit 4) is no longer supported and is not run; the server hides the whole request text in its display and trace lines instead. Use the built-in scrubbing (bit 1) or a Pattern (bit 2).' }
+
 	# Step 8b (0.22): the server opens its health pipe only after it has loaded the policy and any co-consumers, so wait (at most 10 s,
-	# best effort) until it answers; a Test-PipeSession right after this call is then reliable.
+	# best effort) until it answers; a Test-PipeSession right after this call is then reliable. Stops early when the server process has gone.
 	$Private:ReadyPipeInfo = $Private:ServerClientParams.$StrPipeInfo
 	If ($Private:ReadyPipeInfo.$StrPipe -and $Private:ReadyPipeInfo.$StrPipe.IsConnected)
 	{
 		$Private:ReadyDeadline = [DateTime]::UtcNow.AddSeconds(10)
-		While (-not (Test-PipeSession -PipeInfo $Private:ReadyPipeInfo -TimeoutMs 500) -and [DateTime]::UtcNow -lt $Private:ReadyDeadline)
-		{ Start-Sleep -Milliseconds 200 }
+		$Private:ReadyPid = [uint32]$Private:ServerClientParams.$StrExpectedServerPid
+		$Private:Ready = $false
+		$Private:ServerGone = $false
+		While (-not $Private:Ready -and -not $Private:ServerGone -and [DateTime]::UtcNow -lt $Private:ReadyDeadline)
+		{
+			$Private:Ready = [Bool](Test-PipeSession -PipeInfo $Private:ReadyPipeInfo -TimeoutMs 500)
+			If ($Private:Ready) { Break }
+			If ($Private:ReadyPid -ne 0 -and -not (Get-Process -Id $Private:ReadyPid -ErrorAction SilentlyContinue)) { $Private:ServerGone = $true; Break }
+			Start-Sleep -Milliseconds 200
+		}
+		If (-not $Private:Ready)
+		{
+			If ($Private:ServerGone) { Write-Warning -Message ('NamedPipe: the server process (PID {0}) has exited; the session is not usable.' -f $Private:ReadyPid) }
+			Else { Write-Warning -Message 'NamedPipe: the server did not answer within 10 seconds; the session may not be ready yet.' }
+		}
 	}
 
 	# Step 9: Return both parameter objects

@@ -13,6 +13,7 @@
 
 		.PARAMETER Module
 		The primary consumer module object, or $null.
+		0.22.1: throws when the list cannot be built, so the caller refuses every co-consumer instead of checking against an empty list.
 
 		.OUTPUTS
 		System.String[]
@@ -34,7 +35,7 @@
 	}
 	Catch
 	{
-		Write-MyCatchAudit -Source 'Get-PipeReservedCommandName: listing the reserved command names failed - the co-consumer check uses an empty list' -ErrorRecord $_
-		Return [String[]]@()
+		Write-MyCatchAudit -Source 'Get-PipeReservedCommandName: listing the reserved command names failed - the caller refuses every co-consumer' -ErrorRecord $_
+		Throw ('the reserved command names could not be listed ({0})' -f $_.Exception.Message)
 	}
 }

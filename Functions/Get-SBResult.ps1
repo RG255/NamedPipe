@@ -328,6 +328,8 @@
 				If (($Private:RedactCfg.Option -band $RedactBitPattern) -and $Private:RedactCfg.Pattern)
 				{ $Private:DisplayStr = $Private:DisplayStr -replace $Private:RedactCfg.Pattern, '<redacted>' }
 				# Bit 4 (consumer ScriptBlock) is not run here: a start option must never cause code to run in the elevated server (CHANGELOG 0.22).
+				# The text would no longer be redacted at all, so the whole line is hidden (0.22.1).
+				If ($Private:RedactCfg.Option -band $RedactBitCommand) { $Private:DisplayStr = '<hidden: RedactPattern.Command is no longer supported>' }
 			}
 
 			If ($ServerClientParams.$StrInfoDisplay -band $InfoDisplayBitProgress)

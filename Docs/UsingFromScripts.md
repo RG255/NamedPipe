@@ -217,7 +217,7 @@ session to apply a change.
 
 These are refused before any allowlist is consulted and cannot be allowed by any policy: `Invoke-Expression` / `iex`, `Add-Type`,
 `Invoke-Command` / `icm`, `Start-Job` / `sajb`, `Start-ThreadJob`, `Import-Module` / `ipmo`, `powershell`, `pwsh`, `cmd` (with or
-without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). The check looks at the leaf of a path
+without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). Since 0.22 the list also holds `Start-Process`, `New-Object`, `Set-Alias`/`New-Alias`, `wscript`, `cscript`, `mshta`, `rundll32`, `regsvr32` and (0.22.1) `Invoke-Item`, `Invoke-CimMethod`, `Invoke-WmiMethod` and `msiexec`. The check looks at the leaf of a path
 (`C:\x\iex.exe`), a module-qualified name, and follows aliases. Dynamic scriptblock creation, member and type expressions,
 sub-expressions, `&` and `.` invocation, assignments and redirections are refused by the policy's default-deny syntax check whether
 or not they name a command.

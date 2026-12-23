@@ -4,6 +4,15 @@
 
 Theme: fixes from two external reviews of 0.21.0. Each finding was checked against the code first.
 
+### 0.22.1 (amended in place; no consumer repin)
+
+- **Redaction.** `RedactPattern` bit 4 (`Command`) is not run (0.22), but the text it was meant to scrub used to be shown and traced unredacted. The server now hides the whole display and trace line (`<hidden: RedactPattern.Command is no longer supported>`), and `Start-PipeSession` warns once. No supplied consumer sets bit 4.
+- **Fail closed.** `Get-PipeReservedCommandName` throws when the list cannot be built; the server then loads no co-consumer (4516, "could not be worked out") instead of checking against an empty list.
+- **Never-allow list:** adds `Invoke-Item` (`ii`), `Invoke-CimMethod`, `Invoke-WmiMethod`, `msiexec`. The list applies to request text only, never to function bodies; no consumer sends these in request text (VHDTools, VaultTools and ConfigureDefender send function calls with `AllowedCommands = @()`). `Register-ScheduledTask` is NOT added: the scheduled-task helpers vendored into Macrium send it as script text, so it needs a decision first.
+- **Start-PipeSession** warns when the server does not answer within 10 seconds and stops waiting at once when the server process has exited.
+- **Policy status:** the POLICY line has an optional `;script=<mode>` and `Get-PipeRequestStatus -Policy` returns `ScriptMode`, because script text can be Enforce while the primary reports Audit.
+- `Tests\Test-ElevatedCodePath.ps1` says it needs `HKLM\SOFTWARE\NamedPipe\AllowUntrustedModulePath = 1`.
+
 ### Security
 
 - **Provider-qualified variables refused (critical).** `Test-RequestPolicy` allowed any variable expression, so `${C:\file}`, `$env:NAME` and `$function:Name` passed an allowlist that named only harmless commands. A variable whose path is drive-qualified is now refused, also inside an expandable string. Script text stays the weaker path: avoid it, or rely on this check and the never-allow list.

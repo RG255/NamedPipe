@@ -356,6 +356,8 @@ Options (set through `Start-PipeSession -Options`, like the others in the Config
 What is not checked automatically: a client that connects to an existing server by name (a hand-off, or a hand-built connection) does
 not know which process to expect and skips the server check.
 
+**0.22.1 (in place, no repin):** a session that still sets `RedactPattern` bit 4 gets a warning from `Start-PipeSession` and the server hides the whole request text in its display and trace lines (`<hidden: RedactPattern.Command is no longer supported>`); the server loads no co-consumer when it cannot work out the command names already in use (4516); `Start-PipeSession` warns when the server does not answer within 10 seconds and stops waiting when the server process has exited; the never-allow list adds `Invoke-Item`/`ii`, `Invoke-CimMethod`, `Invoke-WmiMethod` and `msiexec`; the POLICY status line and `Get-PipeRequestStatus -Policy` (`ScriptMode`) show the script-text policy mode.
+
 ### What's New in v0.22 (fixes from two external reviews of 0.21)
 
 | Area | What 0.22 does |
@@ -1625,7 +1627,7 @@ session to apply a change.
 
 These are refused before any allowlist is consulted and cannot be allowed by any policy: `Invoke-Expression` / `iex`, `Add-Type`,
 `Invoke-Command` / `icm`, `Start-Job` / `sajb`, `Start-ThreadJob`, `Import-Module` / `ipmo`, `powershell`, `pwsh`, `cmd` (with or
-without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). The check looks at the leaf of a path
+without `.exe`), and any `-EncodedCommand` parameter (or an abbreviation such as `-ec`). Since 0.22 the list also holds `Start-Process`, `New-Object`, `Set-Alias`/`New-Alias`, `wscript`, `cscript`, `mshta`, `rundll32`, `regsvr32` and (0.22.1) `Invoke-Item`, `Invoke-CimMethod`, `Invoke-WmiMethod` and `msiexec`. The check looks at the leaf of a path
 (`C:\x\iex.exe`), a module-qualified name, and follows aliases. Dynamic scriptblock creation, member and type expressions,
 sub-expressions, `&` and `.` invocation, assignments and redirections are refused by the policy's default-deny syntax check whether
 or not they name a command.
