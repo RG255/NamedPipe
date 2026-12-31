@@ -189,7 +189,9 @@ Describe 'Test-ConstantTimeEqual' {
 
 Describe 'Test-ServerCodePathTrusted' {
 	It 'reports nothing for an administrator-only location' {
-		$R = @(& (Get-Module NamedPipe) { param($p) Test-ServerCodePathTrusted -Path $p } $PSHOME)
+		# PowerShell may have been started through a link such as 'current'; the module works with the real folder.
+		$RealHome = $(if ((Get-Item -LiteralPath $PSHOME).Target) { [String]@((Get-Item -LiteralPath $PSHOME).Target)[0] } else { $PSHOME })
+		$R = @(& (Get-Module NamedPipe) { param($p) Test-ServerCodePathTrusted -Path $p } $RealHome)
 		$R.Count | Should -Be 0
 	}
 	It 'reports a folder a standard user owns' {

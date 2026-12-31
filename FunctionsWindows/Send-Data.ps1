@@ -104,6 +104,9 @@
 	# If ChunkSize=0, data is sent as single message (backward compatible).
 	# If ChunkSize>0, data is chunked if it exceeds that size.
 
+	# 0.22: what the server catch below needs - whether a byte of this message was written, and whether it is a progress message.
+	$Private:Written = $false
+	$Private:IsProgress = $null -ne $DataObject.$StrProgressInfo -and [String]$DataObject.$StrProgressInfo -ne ''
 	Try
 	{
 		# InfoDisplay bitmask: 1=server/client progress, 2=Show-VerboseData, 4=debug output
@@ -174,6 +177,7 @@
 				# PSSerializer fidelity once, after all chunks are back together - only the per-chunk
 				# TRANSPORT wrapper is now lightweight.
 				$chunkLine = ConvertTo-PipeFrame -Payload ('JCHUNK:' + ($chunk | ConvertTo-Json -Compress)) -Direction $Private:FrameDir -Id $Private:FrameId -Key $PipeInfo.$StrFrameKey
+				$Private:Written = $true
 				$PipeInfo.$StrWriter.WriteLine($chunkLine)
 				$PipeInfo.$StrWriter.Flush()
 
@@ -191,6 +195,7 @@
 			{
 				Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') DEBUG Send-Data: Single message, about to WriteLine" -ForegroundColor Yellow
 			}
+			$Private:Written = $true
 			$PipeInfo.$StrWriter.WriteLine((ConvertTo-PipeFrame -Payload ([string]$serialized) -Direction $Private:FrameDir -Id $Private:FrameId -Key $PipeInfo.$StrFrameKey))
 			$PipeInfo.$StrWriter.Flush()
 			if ($PipeInfo.$StrInfoDisplay -band $InfoDisplayBitDebug)
@@ -221,6 +226,41 @@
 	{
 		Write-MyCatchAudit -Source 'Send-Data: sending the request failed (the error is returned to the caller in .Error)' -ErrorRecord $_
 		$DataObject.$StrError = NamedPipe\Get-MyError -Return
+		If ($DataObject.$StrServerPID -ne $PID) { $DataObject; Return }
+
+		# 0.22: on the server nobody reads the returned object, so a failure here used to leave the client waiting for a reply for ever.
+		# Nothing written yet: a reply with a short error takes the result's place (a progress message is only dropped, the request goes on).
+		# Part of a message written, or no error reply possible: drop the connection so the client gets an error instead of a wait.
+		$Private:Reason = [String]$DataObject.$StrError
+		$Private:Closed = $false
+		If ($Private:Written) { $Private:Closed = $true }
+		ElseIf (-not $Private:IsProgress)
+		{
+			Try
+			{
+				$DataObject.$StrError = 'Send-Data: the reply could not be sent ({0}). The request ran, but its result could not be serialized.' -f ($Private:Reason -replace '[\r\n]+', ' ')
+				$DataObject.$StrResult = $Null
+				$DataObject.$StrLastRequest = $Null
+				$DataObject.$StrLastParameters = $Null
+				$DataObject.$StrLastData = $Null
+				$DataObject.$StrProgressInfo = $Null
+				$Private:Short = ConvertTo-Serial -Object $DataObject -ChunkSize 0 -Depth $PipeInfo.$StrDepth -Encoding Utf8
+				If ($Private:Short -is [array]) { Throw 'the error reply is chunked' }
+				$Private:Written = $true
+				$PipeInfo.$StrWriter.WriteLine((ConvertTo-PipeFrame -Payload ([string]$Private:Short) -Direction $Private:FrameDir -Id $Private:FrameId -Key $PipeInfo.$StrFrameKey))
+				$PipeInfo.$StrWriter.Flush()
+			}
+			Catch
+			{
+				Write-MyCatchAudit -Source 'Send-Data: the error reply could not be sent either - the connection is closed' -ErrorRecord $_
+				$Private:Closed = $true
+			}
+		}
+		If ($Private:Closed)
+		{
+			# SILENT-OK: the pipe may already be gone; the client sees the disconnect either way.
+			Try { $PipeInfo.$StrPipe.Disconnect() } Catch { Try { $PipeInfo.$StrPipe.Dispose() } Catch { $null = $_ } }
+		}
 		$DataObject
 	}
 }

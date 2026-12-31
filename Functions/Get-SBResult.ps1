@@ -163,7 +163,7 @@
 			# it only ever appears here as a bare variable reference, never a literal value, so there is
 			# nothing for the console echo, the trace-log Detail: line, or a raw Show-VerboseData dump
 			# (all of which show this exact text) to expose. See DataObject.Data in the NamedPipe docs.
-			If ($DataObject.$StrData) { $Private:SBText += ' -Data:$Data' }
+			If ($null -ne $DataObject.$StrData) { $Private:SBText += ' -Data:$Data' }
 			$Private:errors = $null
 			$null = [System.Management.Automation.Language.Parser]::ParseInput($Private:SBText, [ref]$null, [ref]$Private:errors)
 			if ($Private:errors -and $Private:errors.Count -gt 0)
@@ -174,7 +174,7 @@
 				throw "Invalid scriptblock syntax: $($Private:errors[0].Message)"
 			}
 			$Private:SB = [ScriptBlock]::Create($Private:SBText)
-			If ($DataObject.$StrData)
+			If ($null -ne $DataObject.$StrData)
 			{
 				# $Data MUST be a plain local, NOT $Private: - GetNewClosure() only captures plain
 				# locals; a $Private:-scoped variable silently resolves to $null inside the closure
@@ -205,7 +205,7 @@
 			# stays closure-resolvable inside the request body regardless of whether the append was
 			# syntactically valid for it - a request that references $Data directly instead of
 			# relying on -Data being bound still works.
-			If ($DataObject.$StrData) { $Private:Request += ' -Data:$Data' }
+			If ($null -ne $DataObject.$StrData) { $Private:Request += ' -Data:$Data' }
 			$Private:errors = $null
 			$null = [System.Management.Automation.Language.Parser]::ParseInput($Private:Request, [ref]$null, [ref]$Private:errors)
 			if ($Private:errors -and $Private:errors.Count -gt 0)
@@ -216,7 +216,7 @@
 				throw "Invalid scriptblock syntax: $($Private:errors[0].Message)"
 			}
 			$Private:SB = [ScriptBlock]::Create($Private:Request)
-			If ($DataObject.$StrData)
+			If ($null -ne $DataObject.$StrData)
 			{
 				# See the matching comment in the Parameters branch above - same requirement applies.
 				$Data = $DataObject.$StrData

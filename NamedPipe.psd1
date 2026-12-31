@@ -60,6 +60,8 @@
 	FileList          = @()
 	PrivateData       = @{
 		ModuleName                 = 'NamedPipe'
+		# The GitHub release: the folder and ModuleVersion stay the same for every x.y.n release.
+		Release                    = '0.22.2'
 		ModuleVars                 = @{
 			''      = @{
 				1 = 'DefineVariables.ps1'

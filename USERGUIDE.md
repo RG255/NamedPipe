@@ -422,8 +422,7 @@ request policy is part of YOUR module, and only you can make it enforce.
 What you must do: ship an administrator-only `RequestPolicy.psd1` with `Mode = 'Enforce'` (prefer `RequireFunctionCalls = $true` and a
 short `AllowedFunctions` list), install the module in an administrator-only location, and move from Audit to Enforce once the
 Application log (source `NamedPipe`) shows no 4514 in real use. NamedPipe itself cannot enforce a policy for a consumer that ships
-none, or ships Audit. ConfigureDefender ships an Enforce policy; VHDTools and VaultTools ship Audit while live use is observed and move to Enforce once that
-use shows no 4514.
+none, or ships Audit. ConfigureDefender, for example, ships an Enforce policy.
 
 Threat model: malware running as the current user that injects into, or connects to, an already running elevated session. A policy
 limits what such a process can make the elevated side do. Theft of the administrator password is out of scope. See "Writing a request
@@ -1663,7 +1662,7 @@ The policy cannot make a function safe. Consumer-author checklist, for every fun
 ### Generating a starting list
 
 - **Learn mode (administrator-started, time-bounded).** From an elevated prompt run `Enable-PipeRequestLearning -ModuleFolder
-  '<your module folder>' -Hours 24`. It writes `RequestPolicy.learn.psd1` (one key, `Until`, at most 14 days ahead) into your
+  '<your module folder>' -Hours 24`. A relative `-ModuleFolder` is taken from the current folder. It writes `RequestPolicy.learn.psd1` (one key, `Until`, at most 14 days ahead) into your
   administrator-only module folder. The next elevated server started from that folder records only the **names** of commands and
   functions it is sent (never arguments, never never-allow names) into `RequestPolicy.learned.psd1`, merging with earlier sessions
   and never blocking anything. It writes nothing outside the window. `-Stop` removes the switch. Review the learned file, copy what
@@ -1700,6 +1699,7 @@ session:
 - A function-call request is looked up among the exports of the primary module and every loaded co-consumer. A name exported by more
   than one is **refused as ambiguous**. A co-consumer's function runs only if its **own** `AllowedFunctions` lists it, judged by its
   **own** `Mode`. The never-allow list applies to all.
+- Common parameters (0.22): a function-call request or script text may carry only `-Verbose` and `-ErrorAction Stop` (the text Stop in any case, the enum value or its number 1 (Inquire, 3, is refused); a function's own parameter named like an abbreviation of a common one is not mistaken for it). Every other common parameter (`-ErrorAction SilentlyContinue`, `-Debug`, `-WarningAction`, `-OutVariable`, `-PipelineVariable`, ...) is refused, including aliases and abbreviations in script text; a function-call request that carries one is refused in Audit mode too. A splatted variable (`@name`) is refused in script text. `WhatIf` and `Confirm` are not affected.
 - Shared helper names (0.22): a co-consumer may export a name another loaded module already exports only if it is a function whose definition text is exactly the same (the vendored CommonScripts helpers such as `Enable-MyCatchAudit` that VHDTools and VaultTools both carry). Any difference, or a cmdlet, alias or policy-allowed name, refuses the co-consumer (4516, naming the command and both SHA-256 hashes). Both modules must carry the same CommonScripts version (the deploy's Sync keeps them in step). The copy already loaded runs in script text; function calls to a shared name are still refused as ambiguous.
 - Script-text requests are judged by the primary's `AllowedCommands`. When the session holds several modules the stricter setting
   wins: `Enforce` if any of them enforces, and `RequireFunctionCalls` if any of them requires it.

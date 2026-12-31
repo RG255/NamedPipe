@@ -97,9 +97,9 @@
 		{ foreach ($Private:Line in $Script:ServerLogBuffer) { $Private:Out.Add($Private:Line) } }
 
 		$Private:Text = ($Private:Out -join [Environment]::NewLine)
-		# Backstop redaction: strip drive-letter paths so the log never leaks filesystem layout / arg paths.
+		# Backstop redaction: strip paths so the log never leaks filesystem layout / arg paths; a line number after a path stays.
 		# Literal replacement string (no $ tokens), so no .NET regex substitution risk.
-		$Private:Text = [regex]::Replace($Private:Text, '[A-Za-z]:\\[^\r\n]*', '<path-redacted>')
+		$Private:Text = [regex]::Replace($Private:Text, '(?:[A-Za-z]:\\|\\\\)[^\r\n]*?(?=: line \d+|[\r\n]|$)', '<path-redacted>')
 
 		$Private:LogFile = $Private:Folder.WriteNewFile($Private:LogLeaf, $Private:Text)
 		# 0.11 hardening (4.5 step 1d): on a FAILURE, also drop a Windows Event Log pointer at this file.

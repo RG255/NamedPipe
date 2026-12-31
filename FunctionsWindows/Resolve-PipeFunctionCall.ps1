@@ -96,10 +96,17 @@
 			{ ForEach ($Private:P in $Parameters.PSObject.Properties) { If ($Private:P.MemberType -eq 'NoteProperty') { $Private:Source[$Private:P.Name] = $Private:P.Value } } }
 			Else { $Private:Result.Reason = 'Parameters of a function-call request must be a hashtable, an ordered dictionary or a PSCustomObject'; $Private:Result.AuditOnly = $false; Return $Private:Result }
 		}
+		# The function's own parameters (and aliases), without the common ones PowerShell adds: a declared -Info or -Out is not a common-parameter abbreviation.
+		$Private:OwnNames = @($Private:Cmd.Parameters.Values | Where-Object { $_.Name -notin [System.Management.Automation.PSCmdlet]::CommonParameters -and $_.Name -notin [System.Management.Automation.PSCmdlet]::OptionalCommonParameters } | ForEach-Object { $_.Name; $_.Aliases })
 		ForEach ($Private:Key in $Private:Source.Keys)
 		{
 			If ($Private:Key -notmatch '^[A-Za-z][A-Za-z0-9_]{0,63}$')
 			{ $Private:Result.Reason = 'a parameter name is not a plain name'; $Private:Result.AuditOnly = $false; Return $Private:Result }
+			# 0.22: a common parameter is accepted only as -Verbose or -ErrorAction Stop; the rest (SilentlyContinue, *Variable, Debug, ...) change what
+			# the function reports and are refused whatever the policy Mode (same as a parameter the function does not have).
+			$Private:CommonName = Resolve-PipeCommonParameter -Name $Private:Key -OwnName $Private:OwnNames
+			If ($Private:CommonName -and -not (Test-PipeCommonParameterValue -Name $Private:CommonName -Value $Private:Source[$Private:Key]))
+			{ $Private:Result.Reason = ('common parameter ''{0}'' is not accepted in a function-call request (only Verbose and ErrorAction = Stop){1}' -f $Private:Key, $Private:Tag); $Private:Result.AuditOnly = $false; Return $Private:Result }
 			If (-not $Private:Cmd.Parameters.ContainsKey($Private:Key))
 			{ $Private:Result.Reason = ('function ''{0}'' has no parameter ''{1}''{2}' -f $Private:ExportedName, $Private:Key, $Private:Tag); $Private:Result.AuditOnly = $false; Return $Private:Result }
 			$Private:Splat[$Private:Key] = $Private:Source[$Private:Key]

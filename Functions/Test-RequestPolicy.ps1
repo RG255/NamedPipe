@@ -206,9 +206,34 @@
 				{
 					$Private:Reasons.Add(('command not allowed: ''{0}''' -f $Private:CmdName))
 				}
+				# 0.22: common parameters (and their aliases and abbreviations) are accepted only as -Verbose or -ErrorAction Stop, in both
+				# the '-ea Stop' and the '-ea:Stop' form. A name that is one of the called command's own parameters is not a common parameter.
+				$Private:OwnNames = @()
+				# Only an allowed name is looked up (a lookup can auto-load a module).
+				$Private:CmdInfo = $null
+				If ($Private:AllowedSet.Contains($Private:CmdName)) { $Private:CmdInfo = Get-Command -Name $Private:CmdName -ErrorAction SilentlyContinue | Select-Object -First 1 }
+				If ($null -ne $Private:CmdInfo -and $null -ne $Private:CmdInfo.Parameters)
+				{ $Private:OwnNames = @($Private:CmdInfo.Parameters.Values | Where-Object { $_.Name -notin [System.Management.Automation.PSCmdlet]::CommonParameters -and $_.Name -notin [System.Management.Automation.PSCmdlet]::OptionalCommonParameters } | ForEach-Object { $_.Name; $_.Aliases }) }
+				$Private:Elems = @($Private:Node.CommandElements)
+				For ($Private:Ix = 0; $Private:Ix -lt $Private:Elems.Count; $Private:Ix++)
+				{
+					$Private:El = $Private:Elems[$Private:Ix]
+					If ($Private:El -isnot [System.Management.Automation.Language.CommandParameterAst]) { Continue }
+					$Private:CommonName = Resolve-PipeCommonParameter -Name ([String]$Private:El.ParameterName) -OwnName $Private:OwnNames
+					If (-not $Private:CommonName) { Continue }
+					$Private:ValueText = $null
+					$Private:ValueAst = $Private:El.Argument
+					If ($null -eq $Private:ValueAst -and $Private:Ix + 1 -lt $Private:Elems.Count -and $Private:Elems[$Private:Ix + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) { $Private:ValueAst = $Private:Elems[$Private:Ix + 1] }
+					If ($Private:ValueAst -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Private:ValueText = [String]$Private:ValueAst.Value }
+					If ($Private:CommonName -eq 'Verbose') { Continue }
+					If ($Private:CommonName -eq 'ErrorAction' -and $Private:ValueText -ieq 'Stop') { Continue }
+					$Private:Reasons.Add(('common parameter ''-{0}'' is not allowed (only -Verbose and -ErrorAction Stop): {1}' -f $Private:El.ParameterName, (Get-RequestExtentSnippet $Private:Node)))
+				}
 			}
 			'VariableExpressionAst'
 			{
+				# A splatted variable (@name) could carry any parameter, common ones included, past the checks above.
+				If ($Private:Node.Splatted) { $Private:Reasons.Add(('splatted variable is not allowed: {0}' -f (Get-RequestExtentSnippet $Private:Node))) }
 				# ${C:\file}, $env:X and $function:X read through a provider, not a variable.
 				If ($Private:Node.VariablePath.IsDriveQualified)
 				{ $Private:Reasons.Add(('provider-qualified variable: {0}' -f (Get-RequestExtentSnippet $Private:Node))) }

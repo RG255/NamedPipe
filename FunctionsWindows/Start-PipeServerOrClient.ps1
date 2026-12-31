@@ -316,8 +316,8 @@ Function Start-PipeServerOrClient
 			#     not quote array elements, it just space-joins them, so the path splits again.
 			# With -File the path is a discrete parameter value, so the double quotes survive.
 			# The spawn command line of a process is readable by other processes of the same user, so for an elevated server the
-			# nonce is left off it: the server adopts the one the client presents over the pipe (see the handshake in the server loop).
-			$Private:NonceViaPipe = $ProcessVerb -eq 'RunAs'
+			# nonce is left off it, also when the client is already elevated and starts the server without a UAC prompt: the server adopts the one the client presents over the pipe (see the handshake in the server loop).
+			$Private:NonceViaPipe = ($ProcessVerb -eq 'RunAs' -or $Administrator)
 			If ($null -ne $ServerClientParams.$StrNonceViaPipe) { $Private:NonceViaPipe = [bool]$ServerClientParams.$StrNonceViaPipe }
 			# Resolve what the server will load, and refuse it for an elevated server if a standard user could change it.
 			# This runs before the spawn, so before any UAC prompt.
@@ -483,8 +483,9 @@ Function Start-PipeServerOrClient
 				$Private:FirstConnectDeadlineMs = [int]$ServerClientParams.$StrClientConnectTimeout + 2000
 				$Private:FirstConnectSw         = [System.Diagnostics.Stopwatch]::StartNew()
 				# Belt-and-braces: dispose the pipe on an abnormal engine exit (the Finally covers normal exits and the OS
-				# closes the handle on process exit; this is defence in depth). Closure captures the pipe reference.
-				$Private:PipeForExit = $ServerClientParams.$StrPipeInfo.$StrPipe
+				# closes the handle on process exit; this is defence in depth). Closure captures the pipe reference: a plain
+				# variable, because .GetNewClosure() does not copy a $Private: one.
+				$PipeForExit = $ServerClientParams.$StrPipeInfo.$StrPipe
 				$null = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action ({
 						try { if ($PipeForExit) { $PipeForExit.Dispose() } } catch { Write-MyCatchAudit -Source 'Start-PipeServerOrClient: dispose the pipe on an abnormal engine exit (PowerShell.Exiting handler) - defence in depth, the pipe/handle may already be gone' -ErrorRecord $_ -Teardown }
 					}.GetNewClosure())
@@ -1035,7 +1036,7 @@ Function Start-PipeServerOrClient
 										Show-VerboseData -Object $DataObject -Display -Title ('DataObject.{0}' -f $StrRequest)
 										If ($DataObject.$StrParameters)
 										{Show-VerboseData -Object $DataObject.$StrParameters -Display -Title ('DataObject.{0}' -f $StrParameters)}
-										If ($DataObject.$StrData)
+										If ($null -ne $DataObject.$StrData)
 										{Show-VerboseData -Object $DataObject.$StrData -Display -Title ('DataObject.{0}' -f $StrData)}
 									}
 									# An earlier request may have opened a runspace or a job, which adds the user's module folder again.
@@ -1168,10 +1169,9 @@ Function Start-PipeServerOrClient
 				$Private:StackTrace = $_.ScriptStackTrace
 				$Private:FullError = NamedPipe\Get-MyError -Return
 
-				# Redact any drive-qualified (C:\...) or UNC (\\server\share\...) path, not just the
-				# author's development drive - a hardcoded 'D:\' silently redacted NOTHING on any other
-				# machine or for anyone using the public repo, leaking usernames via C:\Users\<name>\...
-				$Private:RedactPathPattern = '(?:[A-Za-z]:\\|\\\\)[^"]*'
+				# Redact any drive-qualified (C:\...) or UNC (\\server\share\...) path, on whatever drive it is. Each match ends at
+				# ': line <n>', a quote or the end of the line, so the line numbers and the callers below stay readable.
+				$Private:RedactPathPattern = '(?:[A-Za-z]:\\|\\\\)[^"\r\n]*?(?=: line \d+|["\r\n]|$)'
 				$Private:RedactedTrace = $Private:StackTrace -replace $Private:RedactPathPattern, '<path-redacted>'
 				$Private:RedactedError = $Private:FullError -replace $Private:RedactPathPattern, '<path-redacted>'
 

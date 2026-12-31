@@ -1,4 +1,4 @@
-﻿# VENDORED from CommonScripts\0.2\Functions\ConvertTo-ParameterSet.ps1 by Sync-SharedUtilities [SHA256 84CC44E8294D9D00FC9DB66BF8FE1B0904537D4CE7D89FF573D9A1F2277CB4F2] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
+﻿# VENDORED from CommonScripts\0.2\Functions\ConvertTo-ParameterSet.ps1 by Sync-SharedUtilities [SHA256 6D5901F5E16224F5DC60D1BD62B99060A3B7A1345141911EB5C3C702CD3B917E] - DO NOT EDIT (edit the master; Deploy-Modules re-syncs).
 Function ConvertTo-ParameterSet
 {
 	<#
@@ -91,7 +91,7 @@ Function ConvertTo-ParameterSet
 				Default
 				{
 					# A $null value is emitted as '' so the "-Name:" token always has an argument.
-					If ($null -eq $Private:y[$Private:x] -or $Private:y[$Private:x] -eq '')
+					If ($null -eq $Private:y[$Private:x] -or ($Private:y[$Private:x] -is [String] -and $Private:y[$Private:x].Length -eq 0))
 					{$Private:y[$Private:x] = "''"}
 					Else
 					{

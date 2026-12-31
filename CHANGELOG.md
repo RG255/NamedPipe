@@ -4,6 +4,26 @@
 
 Theme: fixes from two external reviews of 0.21.0. Each finding was checked against the code first.
 
+### Release 0.22.2 (2026-12-30, no change to the code)
+
+- The manifest names the GitHub release (`PrivateData.Release`), because the folder keeps the module version.
+- README: one command installs or updates the module from the release zip, for PowerShell 7 and Windows PowerShell 5.1, and the reasons for installing it this way. `Tests\ReadmeInstall.Tests.ps1` runs that command on scratch folders. The PowerShell versions it was tested on are listed.
+- Four tests no longer fail when PowerShell was started through a link to its folder.
+- README: says what to install to run the tests: Pester 5, because the Pester 3.4.0 that comes with Windows cannot run them.
+
+### Second review (2026-12-25, amended in place, no version change, no consumer change)
+
+- **Crash log (finding 275).** The log a failing server writes again holds the line number and the whole stack trace.
+- **`Enable-PipeRequestLearning` (finding 276).** A relative folder is made absolute before anything is changed, so the permissions are set on the folder you named.
+- **Exit handler.** The handler that closes the server when PowerShell exits had lost its reference to the pipe and did nothing. It works now.
+
+### Repo review fixes (amended in place, no version change, no consumer change)
+
+- **Common parameters (finding 9).** A request may carry only `-Verbose` and `-ErrorAction Stop`. Every other common parameter (`-ErrorAction SilentlyContinue`/`Ignore`/`Continue`, `-Debug`, `-WarningAction`, `-InformationAction`, `-ProgressAction`, the `*Variable` ones, `-OutBuffer`, `-PipelineVariable`) is refused, so a `Write-Error` inside an allowed function can no longer be turned into a success. Function calls: refused in every Mode, like a parameter the function does not have (a request the policy cannot pass on as written is never run, also in Audit; the refusal names the parameter). `ErrorAction` accepts Stop as the text in any case, the enum value or its number 1 (Inquire, 3, is refused); a function's own parameter named like an abbreviation of a common one is not mistaken for it (values may arrive deserialized). Script text: the same rule, for the name, its aliases (`-ea`, `-ev`, `-ov`, `-wa`, ...) and any abbreviation that can only mean a common parameter, in both the `-ea Stop` and `-ea:Stop` forms; a value that is not a literal Stop is refused; a name that is exactly one of the called command's own parameters is not treated as a common parameter. A splatted variable (`@name`) is refused in script text, because it could carry any parameter. `WhatIf` and `Confirm` are not common parameters in this sense (a function has them only if it declares ShouldProcess) and stay allowed: `-Confirm:$false` only silences a prompt the non-interactive server cannot answer, and `-WhatIf` makes the function do nothing, it cannot widen what runs.
+- **A reply that cannot be serialized (finding 10).** `Send-Data` on the server used to catch the failure and return, so the client waited for ever. Nothing written yet: a short error reply takes the result's place. Part of a message written, or the error reply fails too: the connection is closed so the client gets an error. A failed progress message is dropped (nothing written, connection kept), never sent as a reply.
+- **Session secret (finding 11).** When the client is already elevated and starts the server without a UAC prompt, the nonce is also kept off the spawn command line; the first-connect handshake (nonce adopted from the starting process only), PID hand-off and re-listen work the same for this route.
+- **Falsy Data (finding 12).** `Data` of `0`, `$false` or an empty string is passed to script-text requests (the test is `$null -ne`, as for function calls).
+- Tests: `Tests\ReviewFindings.Tests.ps1`.
 ### 0.22.1 (amended in place; no consumer repin)
 
 - **Redaction.** `RedactPattern` bit 4 (`Command`) is not run (0.22), but the text it was meant to scrub used to be shown and traced unredacted. The server now hides the whole display and trace line (`<hidden: RedactPattern.Command is no longer supported>`), and `Start-PipeSession` warns once. No supplied consumer sets bit 4.

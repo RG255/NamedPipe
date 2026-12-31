@@ -130,8 +130,10 @@ Describe 'Select-PipeTrustedModulePath' {
 	}
 	It 'drops a real user-writable folder and keeps the system one' {
 		$null = New-Item -ItemType Directory -Path $Script:PathA -Force
-		$R = & (Get-Module NamedPipe) { param($p) Select-PipeTrustedModulePath -PSModulePath $p } ($Script:PathA + ';' + (Join-Path $PSHOME 'Modules'))
-		$R | Should -Be (Join-Path $PSHOME 'Modules')
+		# PowerShell may have been started through a link such as 'current'; the module works with the real folder.
+		$RealHome = $(if ((Get-Item -LiteralPath $PSHOME).Target) { [String]@((Get-Item -LiteralPath $PSHOME).Target)[0] } else { $PSHOME })
+		$R = & (Get-Module NamedPipe) { param($p) Select-PipeTrustedModulePath -PSModulePath $p } ($Script:PathA + ';' + (Join-Path $RealHome 'Modules'))
+		$R | Should -Be (Join-Path $RealHome 'Modules')
 	}
 }
 

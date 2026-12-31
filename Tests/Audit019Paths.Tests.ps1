@@ -112,7 +112,9 @@ Describe 'Resolve-PipeServerExecutable' {
 	BeforeAll {
 		$Script:Name = 'pwsh.exe'
 		if ($PSVersionTable.PSVersion.Major -le 5) { $Script:Name = 'powershell.exe' }
-		$Script:Real = Join-Path $PSHOME $Script:Name
+		# PowerShell may have been started through a link such as 'current'; the module works with the real folder.
+		$RealHome = $(if ((Get-Item -LiteralPath $PSHOME).Target) { [String]@((Get-Item -LiteralPath $PSHOME).Target)[0] } else { $PSHOME })
+		$Script:Real = Join-Path $RealHome $Script:Name
 		function Resolve-Exe { param([string]$Path, [switch]$Elevated, [switch]$Allow) & (Get-Module NamedPipe) { param($p, $e, $a) Resolve-PipeServerExecutable -Path $p -Elevated:$e -AllowUntrusted:$a } $Path $Elevated $Allow }
 	}
 	It 'accepts the installed PowerShell for an elevated server' {

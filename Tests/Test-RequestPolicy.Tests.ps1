@@ -8,6 +8,9 @@
 BeforeAll {
 	$Script:FnPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'Functions\Test-RequestPolicy.ps1'
 	. $Script:FnPath
+	# The common-parameter helpers the function calls (0.22).
+	. (Join-Path (Split-Path $PSScriptRoot -Parent) 'Functions\Resolve-PipeCommonParameter.ps1')
+	. (Join-Path (Split-Path $PSScriptRoot -Parent) 'Functions\Test-PipeCommonParameterValue.ps1')
 
 	# Illustrative allowlist. The real one is supplied per-consumer at session start.
 	$Script:Policy = @{ AllowedCommands = @('Invoke-VHDAction', 'Get-Service', 'Select-Object', 'Where-Object', 'ForEach-Object') }

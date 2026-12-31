@@ -16,7 +16,8 @@
 		file whose Until is more than 14 days after the file was written. -Stop removes the file.
 
 		.PARAMETER ModuleFolder
-		The folder of the consumer module version, for example 'C:\Program Files\PowerShell\Modules\MyModule\1.0'.
+		The folder of the consumer module version, for example 'C:\Program Files\PowerShell\Modules\MyModule\1.0'. A relative path is
+		taken from the current folder. The folder must hold the module's manifest.
 
 		.PARAMETER Hours
 		How long learn mode stays on (1 to 336, default 24).
@@ -29,7 +30,7 @@
 		Run from an elevated PowerShell.
 
 		.OUTPUTS
-		System.String - the path of the file written or removed.
+		System.String - the path of the file written or removed. Nothing when -Stop finds learn mode already off (a warning says so).
 	#>
 	[CmdletBinding(SupportsShouldProcess)]
 	[OutputType([String])]
@@ -43,8 +44,13 @@
 	Try
 	{
 		If (-not $Administrator) { Throw 'Enable-PipeRequestLearning must be run from an elevated PowerShell (administrator).' }
-		If (-not [System.IO.Directory]::Exists($ModuleFolder)) { Throw ('The module folder [{0}] does not exist.' -f $ModuleFolder) }
-		$Private:Full = [System.IO.Path]::GetFullPath($ModuleFolder)
+		# .NET resolves a relative path from the folder the window started in, so PowerShell resolves it first.
+		$Private:Full = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ModuleFolder)).TrimEnd('\')
+		If (-not [System.IO.Directory]::Exists($Private:Full)) { Throw ('The module folder [{0}] does not exist.' -f $Private:Full) }
+		# <name>\<name>.psd1 or <name>\<version>\<name>.psd1
+		$Private:Names = @([System.IO.Path]::GetFileName($Private:Full), [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($Private:Full)))
+		If (-not @($Private:Names | Where-Object { $_ -and [System.IO.File]::Exists([System.IO.Path]::Combine($Private:Full, ($_ + '.psd1'))) }))
+		{ Throw ('[{0}] is not a module folder (it has no module manifest <module name>.psd1). Give the folder of the module version.' -f $Private:Full) }
 		$Private:Findings = @(Get-MyPathAclFinding -Path $Private:Full -Policy (Get-MyAclPolicy -Name AdminOnlyPath) -PathType Container)
 		If ($Private:Findings.Count -gt 0)
 		{ Throw ('The module folder is not admin-only, so learn mode would not be trusted ({0}).' -f $Private:Findings[0].Detail) }
@@ -52,7 +58,12 @@
 		$Private:File = [System.IO.Path]::Combine($Private:Full, 'RequestPolicy.learn.psd1')
 		If ($Stop)
 		{
-			If ($PSCmdlet.ShouldProcess($Private:File, 'Remove the learn-mode switch') -and [System.IO.File]::Exists($Private:File)) { [System.IO.File]::Delete($Private:File) }
+			If (-not [System.IO.File]::Exists($Private:File))
+			{
+				Write-Warning ('Enable-PipeRequestLearning: learn mode is not on in [{0}] (there is no RequestPolicy.learn.psd1), so nothing was removed.' -f $Private:Full)
+				Return
+			}
+			If ($PSCmdlet.ShouldProcess($Private:File, 'Remove the learn-mode switch')) { [System.IO.File]::Delete($Private:File) }
 			Return $Private:File
 		}
 		$Private:Until = [DateTime]::UtcNow.AddHours($Hours)

@@ -149,8 +149,9 @@ Describe 'Dynamic invocation under a policy (what is refused, with the allowed c
 		[string]$R.Error | Should -Match 'blocked by pipe request policy'
 		Test-Path -LiteralPath $Script:Marker | Should -BeFalse
 	}
-	It 'documents what is allowed: a splatted variable and a plain variable are data, not code' {
-		(InModuleScope NamedPipe { Test-RequestPolicy -Request 'Get-Thing @args1 -Name $v' -Policy @{ AllowedCommands = @('Get-Thing') } }).Allowed | Should -BeTrue
+	It 'documents what is allowed: a plain variable is data, not code (a splatted variable is refused since 0.22)' {
+		(InModuleScope NamedPipe { Test-RequestPolicy -Request 'Get-Thing -Name $v' -Policy @{ AllowedCommands = @('Get-Thing') } }).Allowed | Should -BeTrue
+		(InModuleScope NamedPipe { Test-RequestPolicy -Request 'Get-Thing @args1 -Name $v' -Policy @{ AllowedCommands = @('Get-Thing') } }).Allowed | Should -BeFalse
 	}
 }
 
